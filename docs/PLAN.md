@@ -6,13 +6,13 @@ files, decryption, Bink playback, a command line tool.
 
 ## 1. Critique fixes
 
-- [ ] Values that can be selected and copied (hash, offset, path); copy path and reveal after an export
-- [ ] Keyboard and assistive technology: tab list, tree, live status, global shortcuts
-- [ ] One route per section (history, selection, filter kept), grouped tabs with hints
-- [ ] Shared error panel and explicit empty states
-- [ ] One type scale, one primary action per view, one selection style; flat floating panels in the world view
+- [x] Values that can be selected and copied (hash, offset, path); copy path and reveal after an export
+- [x] Keyboard and assistive technology: tab list, tree, live status, global shortcuts
+- [x] One route per section (history, selection, filter kept), grouped tabs with hints
+- [x] Shared error panel and explicit empty states
+- [x] One type scale, one primary action per view, one selection style; flat floating panels in the world view
 - [ ] Cancel long scans and exports; cost stated before a long action
-- [ ] Sortable columns and a visible search in the explorer
+- [x] Sortable columns and a visible search in the explorer
 
 ## 2. Viewers (RageForge)
 
@@ -20,7 +20,7 @@ files, decryption, Bink playback, a command line tool.
 - [ ] Bink 2 headers
 - [ ] Shaders: list, then disassembly
 - [ ] Categories beside archives
-- [ ] Context menu
+- [x] Context menu
 
 ## 3. World and map (CodeWalker)
 
@@ -56,10 +56,10 @@ files, decryption, Bink playback, a command line tool.
 - [ ] Search by type, size, hash, pattern; search in contents
 - [ ] What uses a texture
 - [ ] Archive statistics
-- [ ] Hash calculator
+- [x] Hash calculator
 - [ ] Content nothing references
 
 ## 7. Quality
 
-- [ ] Frontend tests
+- [x] Frontend tests (pure modules, `node --test`)
 - [ ] Code signing (needs certificates from the maintainer)

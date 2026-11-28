@@ -111,7 +111,7 @@ export function PanelButton({ label, onClick }: { label: string; onClick: () => 
 export function TextSnippet({ text, lines = 40 }: { text: string; lines?: number }) {
   const shown = text.split('\n').slice(0, lines).join('\n');
   return (
-    <pre className="max-h-80 overflow-auto rounded-sm border border-border bg-background p-2 font-mono text-[11px] leading-4 whitespace-pre text-foreground select-text">
+    <pre className="max-h-80 overflow-auto rounded-sm border border-border bg-background p-2 font-mono text-xs whitespace-pre text-foreground select-text">
       {shown}
     </pre>
   );
@@ -226,9 +226,19 @@ export function listKeys<T>(
 ) {
   return (event: KeyboardEvent<HTMLElement>) => {
     const index = selected ? rows.findIndex((row) => key(row) === key(selected)) : -1;
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    const page = Math.max(Math.floor(event.currentTarget.clientHeight / 24) - 1, 1);
+    const targets: Record<string, number> = {
+      ArrowDown: index + 1,
+      ArrowUp: index - 1,
+      PageDown: index + page,
+      PageUp: index - page,
+      Home: 0,
+      End: rows.length - 1,
+    };
+    const target = event.altKey ? undefined : targets[event.key];
+    if (target !== undefined) {
       event.preventDefault();
-      const next = rows[Math.min(Math.max(index + (event.key === 'ArrowDown' ? 1 : -1), 0), rows.length - 1)];
+      const next = rows[Math.min(Math.max(target, 0), rows.length - 1)];
       if (!next) return;
       select(next);
       event.currentTarget.querySelector(`[data-row="${CSS.escape(key(next))}"]`)?.scrollIntoView({ block: 'nearest' });

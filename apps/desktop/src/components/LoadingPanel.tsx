@@ -52,7 +52,7 @@ export function LoadingPanel({
 }) {
   return (
     <main className="flex min-w-0 flex-1 items-center justify-center p-10" aria-busy="true">
-      <div className="flex w-96 flex-col items-center text-center">
+      <div className="flex w-[30rem] max-w-full flex-col items-center text-center">
         <Icon className="mb-3 size-8 text-primary" />
         <h2 className="font-title text-foreground">{title}</h2>
         <p className="mt-1 mb-4 text-xs text-muted-foreground">{note}</p>

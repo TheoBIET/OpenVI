@@ -31,6 +31,7 @@ pub fn run() {
             fs::list_dir,
             archive::open_archive,
             index::index_game,
+            index::stop_index,
             index::search_index,
             index::index_status,
             resource::resource_info,

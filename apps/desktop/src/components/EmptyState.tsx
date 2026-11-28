@@ -9,7 +9,9 @@ export function EmptyState({ error, onOpen }: { error: string | null; onOpen: ()
         <Logo className="mb-5 size-14" />
         <h1 className="font-display text-3xl text-foreground">Open your GTA VI folder</h1>
         <p className="mt-1.5 text-muted-foreground">
-          OpenVI reads the folder you choose. Nothing is decrypted, uploaded or modified.
+          The folder that holds <span className="font-mono">common.rpf</span>,{' '}
+          <span className="font-mono">levels.rpf</span> and <span className="font-mono">packs.rpf</span>. OpenVI reads
+          it: nothing is decrypted, uploaded or modified.
         </p>
         <button
           type="button"
@@ -19,7 +21,15 @@ export function EmptyState({ error, onOpen }: { error: string | null; onOpen: ()
           <FolderOpen className="size-4" />
           Open folder…
         </button>
-        {error && <p className="mt-4 text-xs text-destructive">{error}</p>}
+        {error && (
+          <p role="alert" className="mt-4 text-xs text-destructive select-text">
+            {error}
+          </p>
+        )}
+        <p className="mt-6 text-xs text-muted-foreground">
+          Then browse its archives like folders, look at vehicles, characters, weapons and clothes in 3D, play sounds
+          and scenes, search the game&apos;s text and fly over its map. What you look at can be exported.
+        </p>
       </div>
     </main>
   );

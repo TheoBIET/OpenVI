@@ -64,6 +64,14 @@ opening scans the archive and emits `archive-progress` events (`carving` in byte
 scan is cached in the app cache folder (`archives/`), so later openings answer at once. The list renders only the
 visible rows (fixed row heights), for archives of hundreds of thousands of resources.
 
+## Navigation
+
+`lib/places.ts` (tested) describes everywhere Back and Forward can lead: a list, search results, a document over
+its list, a section, an item of a section. `App.tsx` keeps one history of places; the path bar, Up, the tabs and the
+shortcuts all go through `go(place)`. A section opened once stays mounted (`<Activity>`), so its selection and scroll
+are there when one comes back; `useSection` loads a section's data once per game folder and offers a retry, shown by
+`ErrorPanel` (`lib/problem.ts` says what a failure most likely comes from). The filter text is per section.
+
 ## Formats adapter
 
 `crates/openvi-formats` is the only crate that depends on `sixng-core` (pinned to one commit, without libopus). It

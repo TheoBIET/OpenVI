@@ -11,10 +11,11 @@ import {
   formatSeconds,
   saveAudio,
 } from '../lib/audio';
-import { type CatalogProgress, onCatalogProgress } from '../lib/catalog';
 import { formatSize } from '../lib/format';
 import { SavedNote } from './copy';
+import { ErrorPanel } from './ErrorPanel';
 import { LoadingPanel } from './LoadingPanel';
+import { useSection } from './useSection';
 
 type Loaded<T> =
   | { state: 'idle' }
@@ -27,26 +28,12 @@ const SHOWN = 500;
 
 /** The sound banks of audio.rpf, the streams of the one picked, and the stream picked played. */
 export function AudioView({ root, filter }: { root: string; filter: string }) {
-  const [banks, setBanks] = useState<Loaded<AudioBank[]>>({ state: 'loading' });
-  const [progress, setProgress] = useState<CatalogProgress | null>(null);
+  const { loaded: banks, progress, retry } = useSection(root, () => audioBanks(root));
   const [bank, setBank] = useState<AudioBank | null>(null);
   const [streams, setStreams] = useState<Loaded<AudioStream[]>>({ state: 'idle' });
   const [stream, setStream] = useState<AudioStream | null>(null);
   const [sound, setSound] = useState<Loaded<string>>({ state: 'idle' });
   const [saved, setSaved] = useState<Outcome | null>(null);
-
-  useEffect(() => {
-    let current = true;
-    const stop = onCatalogProgress((step) => current && setProgress(step));
-    audioBanks(root).then(
-      (value) => current && setBanks({ state: 'ready', value }),
-      (error: unknown) => current && setBanks({ state: 'failed', error: String(error) }),
-    );
-    return () => {
-      current = false;
-      void stop.then((unlisten) => unlisten());
-    };
-  }, [root]);
 
   useEffect(() => {
     if (!bank) return;
@@ -91,7 +78,7 @@ export function AudioView({ root, filter }: { root: string; filter: string }) {
     );
   }, [banks, filter]);
 
-  if (banks.state === 'loading' || banks.state === 'idle') {
+  if (banks.state === 'loading') {
     return (
       <LoadingPanel
         icon={Music}
@@ -102,9 +89,7 @@ export function AudioView({ root, filter }: { root: string; filter: string }) {
     );
   }
   if (banks.state === 'failed') {
-    return (
-      <p className="grid min-w-0 flex-1 place-items-center px-10 text-center text-xs text-destructive">{banks.error}</p>
-    );
+    return <ErrorPanel title="Audio is not available" error={banks.error} onRetry={retry} />;
   }
 
   const streamList = streams.state === 'ready' ? streams.value : [];
@@ -126,7 +111,7 @@ export function AudioView({ root, filter }: { root: string; filter: string }) {
               title={item.name ?? item.id}
               onClick={() => setBank(item)}
               className={`flex h-6 w-full items-center gap-2 px-3 text-left ${
-                bank?.id === item.id ? 'bg-primary/15 text-foreground' : 'hover:bg-secondary'
+                bank?.id === item.id ? 'row-selected' : 'hover:bg-secondary'
               }`}
             >
               <span className="truncate font-mono">{item.name ?? item.id}</span>
@@ -160,7 +145,7 @@ export function AudioView({ root, filter }: { root: string; filter: string }) {
               onClick={() => setStream(item)}
               title={item.playable ? 'Play' : `${item.layout} streams cannot be played`}
               className={`flex h-6 w-full items-center gap-2 px-3 text-left disabled:opacity-40 ${
-                stream?.id === item.id ? 'bg-primary/15 text-foreground' : 'hover:bg-secondary'
+                stream?.id === item.id ? 'row-selected' : 'hover:bg-secondary'
               }`}
             >
               <Play className="size-3 shrink-0 text-primary" />

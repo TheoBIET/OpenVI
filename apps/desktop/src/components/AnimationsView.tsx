@@ -1,11 +1,12 @@
 import { Clapperboard } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
-import { type Clip, type ClipDictionary, animationClips, animationDictionaries } from '../lib/animations';
-import { type CatalogProgress, onCatalogProgress } from '../lib/catalog';
+import { type Clip, animationClips, animationDictionaries } from '../lib/animations';
 import { type Character, characterList, characterPreview } from '../lib/characters';
+import { ErrorPanel } from './ErrorPanel';
 import { LoadingPanel } from './LoadingPanel';
 import { ModelView, ModelViewSkeleton } from './ModelView';
+import { useSection } from './useSection';
 
 type Loaded<T> =
   | { state: 'idle' }
@@ -35,9 +36,8 @@ function guessCharacter(dictionary: string, characters: Character[]): string | u
 
 /** Clip dictionaries, their clips, and the chosen clip played on a character (or its skeleton alone). */
 export function AnimationsView({ root, filter }: { root: string; filter: string }) {
-  const [dictionaries, setDictionaries] = useState<Loaded<ClipDictionary[]>>({ state: 'loading' });
+  const { loaded: dictionaries, progress, retry } = useSection(root, () => animationDictionaries(root));
   const [characters, setCharacters] = useState<Character[]>([]);
-  const [progress, setProgress] = useState<CatalogProgress | null>(null);
   const [dictionary, setDictionary] = useState<string | null>(null);
   const [clips, setClips] = useState<Loaded<Clip[]>>({ state: 'idle' });
   const [clip, setClip] = useState<string | null>(null);
@@ -51,11 +51,6 @@ export function AnimationsView({ root, filter }: { root: string; filter: string 
 
   useEffect(() => {
     let current = true;
-    const stop = onCatalogProgress((step) => current && setProgress(step));
-    animationDictionaries(root).then(
-      (value) => current && setDictionaries({ state: 'ready', value }),
-      (error: unknown) => current && setDictionaries({ state: 'failed', error: String(error) }),
-    );
     // Characters to play clips on; without packs.rpf the clips still list.
     characterList(root).then(
       // Unnamed ped models (`ped_0x…`) would only lengthen the list.
@@ -64,7 +59,6 @@ export function AnimationsView({ root, filter }: { root: string; filter: string 
     );
     return () => {
       current = false;
-      void stop.then((unlisten) => unlisten());
     };
   }, [root]);
 
@@ -125,7 +119,7 @@ export function AnimationsView({ root, filter }: { root: string; filter: string 
     return needle ? dictionaries.value.filter((d) => d.name.toLowerCase().includes(needle)) : dictionaries.value;
   }, [dictionaries, filter]);
 
-  if (dictionaries.state === 'loading' || dictionaries.state === 'idle') {
+  if (dictionaries.state === 'loading') {
     return (
       <LoadingPanel
         icon={Clapperboard}
@@ -136,11 +130,7 @@ export function AnimationsView({ root, filter }: { root: string; filter: string 
     );
   }
   if (dictionaries.state === 'failed') {
-    return (
-      <p className="grid min-w-0 flex-1 place-items-center px-10 text-center text-xs text-destructive">
-        {dictionaries.error}
-      </p>
-    );
+    return <ErrorPanel title="Animations are not available" error={dictionaries.error} onRetry={retry} />;
   }
 
   const clipList = clips.state === 'ready' ? clips.value : [];
@@ -173,7 +163,7 @@ export function AnimationsView({ root, filter }: { root: string; filter: string 
               title={item.name}
               onClick={() => setDictionary(item.name)}
               className={`block h-6 w-full truncate px-3 text-left font-mono ${
-                dictionary === item.name ? 'bg-primary/15 text-foreground' : 'hover:bg-secondary'
+                dictionary === item.name ? 'row-selected' : 'hover:bg-secondary'
               }`}
             >
               {item.name}
@@ -193,7 +183,7 @@ export function AnimationsView({ root, filter }: { root: string; filter: string 
               type="button"
               onClick={() => setClip(item.name)}
               className={`flex h-6 w-full items-center gap-2 px-3 text-left ${
-                clip === item.name ? 'bg-primary/15 text-foreground' : 'hover:bg-secondary'
+                clip === item.name ? 'row-selected' : 'hover:bg-secondary'
               }`}
             >
               <span className="truncate font-mono">{item.name}</span>

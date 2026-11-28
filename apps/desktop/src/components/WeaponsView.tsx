@@ -1,12 +1,11 @@
 import { Crosshair } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
-import { type CatalogProgress, onCatalogProgress } from '../lib/catalog';
 import { type Weapon, weaponList, weaponPreview } from '../lib/weapons';
+import { ErrorPanel } from './ErrorPanel';
 import { LoadingPanel } from './LoadingPanel';
 import { listKeys, ModelPreview, PreviewPane, PreviewSection, Properties, useSettled } from './preview';
-
-type Loaded = { state: 'loading' } | { state: 'ready'; weapons: Weapon[] } | { state: 'failed'; error: string };
+import { useSection } from './useSection';
 
 const grid = { gridTemplateColumns: 'minmax(12rem,1fr) 10rem 7rem 4rem 4rem' };
 
@@ -20,34 +19,19 @@ export function WeaponsView({
   filter: string;
   onOpen: (weapon: Weapon) => void;
 }) {
-  const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
-  const [progress, setProgress] = useState<CatalogProgress | null>(null);
+  const { loaded, progress, retry } = useSection(root, () => weaponList(root));
   const [kind, setKind] = useState('all');
   const [selected, setSelected] = useState<Weapon | null>(null);
 
-  useEffect(() => {
-    let current = true;
-    const stop = onCatalogProgress((step) => current && setProgress(step));
-    setLoaded({ state: 'loading' });
-    weaponList(root).then(
-      (weapons) => current && setLoaded({ state: 'ready', weapons }),
-      (error: unknown) => current && setLoaded({ state: 'failed', error: String(error) }),
-    );
-    return () => {
-      current = false;
-      void stop.then((unlisten) => unlisten());
-    };
-  }, [root]);
-
   const classes = useMemo(() => {
     if (loaded.state !== 'ready') return [];
-    return [...new Set(loaded.weapons.map((weapon) => weapon.className))].sort();
+    return [...new Set(loaded.value.map((weapon) => weapon.className))].sort();
   }, [loaded]);
 
   const rows = useMemo(() => {
     if (loaded.state !== 'ready') return [];
     const needle = filter.trim().toLowerCase();
-    return loaded.weapons.filter(
+    return loaded.value.filter(
       (weapon) =>
         (kind === 'all' || weapon.className === kind) &&
         (weapon.name.includes(needle) ||
@@ -67,11 +51,7 @@ export function WeaponsView({
     );
   }
   if (loaded.state === 'failed') {
-    return (
-      <p className="grid min-w-0 flex-1 place-items-center px-10 text-center text-xs text-destructive">
-        {loaded.error}
-      </p>
-    );
+    return <ErrorPanel title="Weapons are not available" error={loaded.error} onRetry={retry} />;
   }
 
   return (
@@ -80,9 +60,7 @@ export function WeaponsView({
         <div className="flex h-8 shrink-0 items-center gap-3 border-b border-border bg-card px-3 text-xs text-muted-foreground">
           <span className="font-title text-foreground">Weapons</span>
           <span className="font-mono tabular-nums">
-            {rows.length === loaded.weapons.length
-              ? loaded.weapons.length
-              : `${rows.length} of ${loaded.weapons.length}`}
+            {rows.length === loaded.value.length ? loaded.value.length : `${rows.length} of ${loaded.value.length}`}
           </span>
           <select
             aria-label="Class"
@@ -124,7 +102,7 @@ export function WeaponsView({
               onClick={() => setSelected(weapon)}
               onDoubleClick={() => onOpen(weapon)}
               className={`grid h-6 cursor-default items-center gap-3 px-3 ${
-                selected?.name === weapon.name ? 'bg-primary/15 text-foreground' : 'hover:bg-secondary'
+                selected?.name === weapon.name ? 'row-selected' : 'hover:bg-secondary'
               }`}
               style={grid}
             >

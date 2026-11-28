@@ -1,23 +1,15 @@
 import { save } from '@tauri-apps/plugin-dialog';
 import { ArrowDown, ArrowUp, Car, FileDown } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import type { Outcome } from '../lib/actions';
-import {
-  type CatalogProgress,
-  onCatalogProgress,
-  saveExport,
-  type Vehicle,
-  type VehicleCatalog,
-  vehicleList,
-  vehiclesCsv,
-} from '../lib/catalog';
+import { saveExport, type Vehicle, vehicleList, vehiclesCsv } from '../lib/catalog';
 import { vehiclePreview } from '../lib/model';
 import { SavedNote } from './copy';
+import { ErrorPanel } from './ErrorPanel';
 import { LoadingPanel } from './LoadingPanel';
 import { listKeys, ModelPreview, PreviewPane, PreviewSection, Properties, useSettled } from './preview';
-
-type Loaded = { state: 'loading' } | { state: 'ready'; catalog: VehicleCatalog } | { state: 'failed'; error: string };
+import { useSection } from './useSection';
 
 type Column = {
   key: keyof Vehicle;
@@ -69,8 +61,7 @@ export function VehiclesView({
   filter: string;
   onOpen: (vehicle: Vehicle) => void;
 }) {
-  const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
-  const [progress, setProgress] = useState<CatalogProgress | null>(null);
+  const { loaded, progress, retry } = useSection(root, () => vehicleList(root));
   const [sort, setSort] = useState<{ key: keyof Vehicle; descending: boolean }>({
     key: 'displayName',
     descending: false,
@@ -79,30 +70,16 @@ export function VehiclesView({
   /** The row the preview pane shows. */
   const [selected, setSelected] = useState<Vehicle | null>(null);
 
-  useEffect(() => {
-    let current = true;
-    const stop = onCatalogProgress((step) => current && setProgress(step));
-    setLoaded({ state: 'loading' });
-    vehicleList(root).then(
-      (catalog) => current && setLoaded({ state: 'ready', catalog }),
-      (error: unknown) => current && setLoaded({ state: 'failed', error: String(error) }),
-    );
-    return () => {
-      current = false;
-      void stop.then((unlisten) => unlisten());
-    };
-  }, [root]);
-
   const rows = useMemo(() => {
     if (loaded.state !== 'ready') return [];
     const needle = filter.trim().toLowerCase();
     const matching = needle
-      ? loaded.catalog.vehicles.filter((v) =>
+      ? loaded.value.vehicles.filter((v) =>
           [v.displayName, v.model, v.make, v.modelHash, v.handlingName].some((text) =>
             text?.toLowerCase().includes(needle),
           ),
         )
-      : loaded.catalog.vehicles;
+      : loaded.value.vehicles;
     return [...matching].sort((a, b) => compare(a, b, sort.key, sort.descending));
   }, [loaded, filter, sort]);
 
@@ -134,14 +111,10 @@ export function VehiclesView({
   }
 
   if (loaded.state === 'failed') {
-    return (
-      <p className="grid min-w-0 flex-1 place-items-center px-10 text-center text-xs text-destructive">
-        {loaded.error}
-      </p>
-    );
+    return <ErrorPanel title="Vehicles are not available" error={loaded.error} onRetry={retry} />;
   }
 
-  const all = loaded.catalog.vehicles;
+  const all = loaded.value.vehicles;
   return (
     <div className="flex min-w-0 flex-1">
       <main aria-label="Vehicles" className="flex min-w-0 flex-1 flex-col">
@@ -201,7 +174,7 @@ export function VehiclesView({
               onClick={() => setSelected(vehicle)}
               onDoubleClick={() => onOpen(vehicle)}
               className={`grid h-6 cursor-default items-center gap-3 px-3 ${
-                selected?.modelHash === vehicle.modelHash ? 'bg-primary/15 text-foreground' : 'hover:bg-secondary'
+                selected?.modelHash === vehicle.modelHash ? 'row-selected' : 'hover:bg-secondary'
               }`}
               style={grid}
             >

@@ -1,12 +1,11 @@
 import { DoorOpen, MapPin } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
-import { type CatalogProgress, onCatalogProgress } from '../lib/catalog';
 import { type Interior, mapInfo } from '../lib/map';
+import { ErrorPanel } from './ErrorPanel';
 import { LoadingPanel } from './LoadingPanel';
 import { listKeys, PreviewPane, PreviewSection, Properties } from './preview';
-
-type Loaded = { state: 'loading' } | { state: 'ready'; interiors: Interior[] } | { state: 'failed'; error: string };
+import { useSection } from './useSection';
 
 const grid = { gridTemplateColumns: 'minmax(12rem,1fr) 4rem 5rem 4rem 14rem' };
 
@@ -23,27 +22,13 @@ export function InteriorsView({
   filter: string;
   onShow: (interior: Interior) => void;
 }) {
-  const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
-  const [progress, setProgress] = useState<CatalogProgress | null>(null);
+  const { loaded, progress, retry } = useSection(root, () => mapInfo(root).then((info) => info.interiors));
   const [selected, setSelected] = useState<Interior | null>(null);
-
-  useEffect(() => {
-    let current = true;
-    const stop = onCatalogProgress((step) => current && setProgress(step));
-    mapInfo(root).then(
-      (info) => current && setLoaded({ state: 'ready', interiors: info.interiors }),
-      (error: unknown) => current && setLoaded({ state: 'failed', error: String(error) }),
-    );
-    return () => {
-      current = false;
-      void stop.then((unlisten) => unlisten());
-    };
-  }, [root]);
 
   const rows = useMemo(() => {
     if (loaded.state !== 'ready') return [];
     const needle = filter.trim().toLowerCase();
-    const shown = needle ? loaded.interiors.filter((interior) => interior.name.includes(needle)) : loaded.interiors;
+    const shown = needle ? loaded.value.filter((interior) => interior.name.includes(needle)) : loaded.value;
     return [...shown].sort((a, b) => a.name.localeCompare(b.name));
   }, [loaded, filter]);
 
@@ -58,11 +43,7 @@ export function InteriorsView({
     );
   }
   if (loaded.state === 'failed') {
-    return (
-      <p className="grid min-w-0 flex-1 place-items-center px-10 text-center text-xs text-destructive">
-        {loaded.error}
-      </p>
-    );
+    return <ErrorPanel title="Interiors are not available" error={loaded.error} onRetry={retry} />;
   }
 
   return (
@@ -71,9 +52,9 @@ export function InteriorsView({
         <div className="flex h-8 shrink-0 items-center gap-3 border-b border-border bg-card px-3 text-xs text-muted-foreground">
           <span className="font-title text-foreground">Interiors</span>
           <span className="font-mono tabular-nums">
-            {rows.length === loaded.interiors.length
-              ? loaded.interiors.length.toLocaleString('en-US')
-              : `${rows.length.toLocaleString('en-US')} of ${loaded.interiors.length.toLocaleString('en-US')}`}{' '}
+            {rows.length === loaded.value.length
+              ? loaded.value.length.toLocaleString('en-US')
+              : `${rows.length.toLocaleString('en-US')} of ${loaded.value.length.toLocaleString('en-US')}`}{' '}
             placed
           </span>
         </div>
@@ -104,7 +85,7 @@ export function InteriorsView({
               onClick={() => setSelected(interior)}
               onDoubleClick={() => onShow(interior)}
               className={`grid h-6 cursor-default items-center gap-3 px-3 ${
-                selected && idOf(selected) === idOf(interior) ? 'bg-primary/15 text-foreground' : 'hover:bg-secondary'
+                selected && idOf(selected) === idOf(interior) ? 'row-selected' : 'hover:bg-secondary'
               }`}
               style={grid}
             >

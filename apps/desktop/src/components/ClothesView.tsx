@@ -1,13 +1,12 @@
 import { Shirt } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
-import { type CatalogProgress, onCatalogProgress } from '../lib/catalog';
 import { type Garment, garmentList, garmentPreview, slotLabel } from '../lib/clothes';
+import { ErrorPanel } from './ErrorPanel';
 import { LoadingPanel } from './LoadingPanel';
 import { ModelView, ModelViewSkeleton } from './ModelView';
 import { listKeys, ModelPreview, PreviewPane, PreviewSection, Properties, useSettled } from './preview';
-
-type Loaded = { state: 'loading' } | { state: 'ready'; garments: Garment[] } | { state: 'failed'; error: string };
+import { useSection } from './useSection';
 
 const slots: Garment['slot'][] = ['top', 'outer', 'bottom', 'full', 'feet'];
 
@@ -23,30 +22,15 @@ export function ClothesView({
   filter: string;
   onOpen: (garment: Garment) => void;
 }) {
-  const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
-  const [progress, setProgress] = useState<CatalogProgress | null>(null);
+  const { loaded, progress, retry } = useSection(root, () => garmentList(root));
   const [slot, setSlot] = useState<'all' | Garment['slot']>('all');
   const [sex, setSex] = useState<'all' | Garment['sex']>('all');
   const [selected, setSelected] = useState<Garment | null>(null);
 
-  useEffect(() => {
-    let current = true;
-    const stop = onCatalogProgress((step) => current && setProgress(step));
-    setLoaded({ state: 'loading' });
-    garmentList(root).then(
-      (garments) => current && setLoaded({ state: 'ready', garments }),
-      (error: unknown) => current && setLoaded({ state: 'failed', error: String(error) }),
-    );
-    return () => {
-      current = false;
-      void stop.then((unlisten) => unlisten());
-    };
-  }, [root]);
-
   const rows = useMemo(() => {
     if (loaded.state !== 'ready') return [];
     const needle = filter.trim().toLowerCase();
-    return loaded.garments.filter(
+    return loaded.value.filter(
       (garment) =>
         (slot === 'all' || garment.slot === slot) &&
         (sex === 'all' || garment.sex === sex) &&
@@ -65,11 +49,7 @@ export function ClothesView({
     );
   }
   if (loaded.state === 'failed') {
-    return (
-      <p className="grid min-w-0 flex-1 place-items-center px-10 text-center text-xs text-destructive">
-        {loaded.error}
-      </p>
-    );
+    return <ErrorPanel title="Clothes are not available" error={loaded.error} onRetry={retry} />;
   }
 
   return (
@@ -78,9 +58,9 @@ export function ClothesView({
         <div className="flex h-8 shrink-0 items-center gap-3 border-b border-border bg-card px-3 text-xs text-muted-foreground">
           <span className="font-title text-foreground">Clothes</span>
           <span className="font-mono tabular-nums">
-            {rows.length === loaded.garments.length
-              ? loaded.garments.length.toLocaleString('en-US')
-              : `${rows.length.toLocaleString('en-US')} of ${loaded.garments.length.toLocaleString('en-US')}`}
+            {rows.length === loaded.value.length
+              ? loaded.value.length.toLocaleString('en-US')
+              : `${rows.length.toLocaleString('en-US')} of ${loaded.value.length.toLocaleString('en-US')}`}
           </span>
           <select
             aria-label="Slot"
@@ -134,7 +114,7 @@ export function ClothesView({
               onClick={() => setSelected(garment)}
               onDoubleClick={() => onOpen(garment)}
               className={`grid h-6 cursor-default items-center gap-3 px-3 ${
-                selected?.name === garment.name ? 'bg-primary/15 text-foreground' : 'hover:bg-secondary'
+                selected?.name === garment.name ? 'row-selected' : 'hover:bg-secondary'
               }`}
               style={grid}
             >

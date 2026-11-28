@@ -16,7 +16,14 @@ export type IndexProgress = {
   total: number;
 };
 
-export type IndexReport = { archives: number; indexed: number; unchanged: number; failed: string[] };
+export type IndexReport = {
+  archives: number;
+  indexed: number;
+  unchanged: number;
+  failed: string[];
+  /** The user stopped the pass before the last archive. */
+  stopped: boolean;
+};
 
 /** Resources whose name contains the query; each carries its archive in `location`. */
 export type SearchView = { entries: Entry[]; truncated: boolean };
@@ -24,6 +31,11 @@ export type SearchView = { entries: Entry[]; truncated: boolean };
 /** Scans every archive of `root` that changed since it was last indexed (see {@link onIndexProgress}). */
 export function indexGame(root: string): Promise<IndexReport> {
   return invoke<IndexReport>('index_game', { root });
+}
+
+/** Stops the indexing pass once the archive under way is done. */
+export function stopIndex(): Promise<void> {
+  return invoke('stop_index');
 }
 
 export function searchIndex(root: string, query: string): Promise<SearchView> {

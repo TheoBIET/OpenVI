@@ -156,7 +156,7 @@ export function CharacterPreview({ root, character }: { root: string; character:
                 onClick={() => dress(index)}
                 title={`${outfit.label} · ${outfit.parts.length} parts`}
                 className={`flex h-6 w-full items-center gap-2 px-3 text-left ${
-                  wearing === index ? 'bg-primary/15 text-foreground' : 'hover:bg-secondary'
+                  wearing === index ? 'row-selected' : 'hover:bg-secondary'
                 }`}
               >
                 <span className="truncate">{outfit.label}</span>

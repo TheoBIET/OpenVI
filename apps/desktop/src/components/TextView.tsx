@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 
 import { type CatalogProgress, onCatalogProgress } from '../lib/catalog';
 import { gameText, type TextLine, type TextSearch } from '../lib/text';
+import { ErrorPanel } from './ErrorPanel';
 import { LoadingPanel } from './LoadingPanel';
 import { listKeys, PreviewPane, PreviewSection, Properties } from './preview';
 
@@ -12,6 +13,7 @@ type Loaded = { state: 'loading' } | { state: 'ready'; result: TextSearch } | { 
 export function TextView({ root, filter }: { root: string; filter: string }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   const [progress, setProgress] = useState<CatalogProgress | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<TextLine | null>(null);
   /** Whether a search is under way while earlier results stay on screen. */
   const [searching, setSearching] = useState(false);
@@ -40,7 +42,7 @@ export function TextView({ root, filter }: { root: string; filter: string }) {
       window.clearTimeout(timer);
       void stop.then((unlisten) => unlisten());
     };
-  }, [root, filter]);
+  }, [root, filter, attempt]);
 
   if (loaded.state === 'loading') {
     return (
@@ -54,9 +56,14 @@ export function TextView({ root, filter }: { root: string; filter: string }) {
   }
   if (loaded.state === 'failed') {
     return (
-      <p className="grid min-w-0 flex-1 place-items-center px-10 text-center text-xs text-destructive">
-        {loaded.error}
-      </p>
+      <ErrorPanel
+        title="Text is not available"
+        error={loaded.error}
+        onRetry={() => {
+          setLoaded({ state: 'loading' });
+          setAttempt((count) => count + 1);
+        }}
+      />
     );
   }
 
@@ -97,9 +104,7 @@ export function TextView({ root, filter }: { root: string; filter: string }) {
               data-row={line.label + line.text}
               onClick={() => setSelected(line)}
               className={`flex h-6 cursor-default items-center gap-3 px-3 ${
-                selected?.label === line.label && selected.text === line.text
-                  ? 'bg-primary/15 text-foreground'
-                  : 'hover:bg-secondary'
+                selected?.label === line.label && selected.text === line.text ? 'row-selected' : 'hover:bg-secondary'
               }`}
             >
               <span className="w-20 shrink-0 font-mono text-xs text-muted-foreground">{line.label}</span>

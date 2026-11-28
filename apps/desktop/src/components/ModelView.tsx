@@ -6,6 +6,7 @@ import { saveModel } from '../lib/export';
 import { isAssembly, type ModelStats, type RenderMode } from '../lib/scene';
 import { AnimationBar } from './AnimationBar';
 import { SavedNote } from './copy';
+import { ErrorPanel } from './ErrorPanel';
 import { MaterialsPanel } from './MaterialsPanel';
 import { BusyOverlay, StageSkeleton } from './skeleton';
 import { useBufferedScene } from './useBufferedScene';
@@ -108,7 +109,7 @@ export function ModelView({
               className="inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-foreground hover:bg-muted"
             >
               <FolderDown className="size-3.5" />
-              <span className="hidden xl:inline">Export</span>
+              <span className="hidden lg:inline">Export</span>
             </button>
           )}
           <label className="flex items-center gap-1" title={modes.find((item) => item.mode === mode)?.hint}>
@@ -137,7 +138,7 @@ export function ModelView({
             className="inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-foreground hover:bg-muted"
           >
             <Focus className="size-3.5" />
-            <span className="hidden xl:inline">Frame</span>
+            <span className="hidden lg:inline">Frame</span>
           </button>
           <button
             type="button"
@@ -149,7 +150,7 @@ export function ModelView({
             }`}
           >
             <Palette className="size-3.5" />
-            <span className="hidden xl:inline">Materials</span>
+            <span className="hidden lg:inline">Materials</span>
           </button>
         </span>
       </div>
@@ -161,9 +162,9 @@ export function ModelView({
             <BusyOverlay label={busy ?? (clipLoading ? 'Loading the clip…' : 'Loading model…')} />
           )}
           {!stats && error && (
-            <p className="absolute inset-0 grid place-items-center px-10 text-center text-xs text-destructive">
-              {error}
-            </p>
+            <div className="absolute inset-0 flex">
+              <ErrorPanel title="This model cannot be shown" error={error} />
+            </div>
           )}
           {stats && (banner ?? error ?? clipError) && (
             <p
@@ -228,7 +229,7 @@ export function ModelViewSkeleton({
       {error === null ? (
         <StageSkeleton label={label} />
       ) : (
-        <p className="grid min-h-0 flex-1 place-items-center px-10 text-center text-xs text-destructive">{error}</p>
+        <ErrorPanel title="This model cannot be shown" error={error} />
       )}
       <p className="h-6 shrink-0 border-t border-border bg-card px-3 text-xs leading-6 text-muted-foreground">
         Drag to orbit · right-drag to pan · wheel to zoom

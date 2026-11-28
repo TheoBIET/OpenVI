@@ -1,12 +1,11 @@
 import { Users } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
-import { type CatalogProgress, onCatalogProgress } from '../lib/catalog';
 import { type Character, characterList, characterPreview } from '../lib/characters';
+import { ErrorPanel } from './ErrorPanel';
 import { LoadingPanel } from './LoadingPanel';
 import { listKeys, ModelPreview, PreviewPane, PreviewSection, Properties, useSettled } from './preview';
-
-type Loaded = { state: 'loading' } | { state: 'ready'; characters: Character[] } | { state: 'failed'; error: string };
+import { useSection } from './useSection';
 
 type Kind = 'all' | Character['kind'];
 
@@ -32,30 +31,15 @@ export function CharactersView({
   filter: string;
   onOpen: (character: Character) => void;
 }) {
-  const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
-  const [progress, setProgress] = useState<CatalogProgress | null>(null);
+  const { loaded, progress, retry } = useSection(root, () => characterList(root));
   const [kind, setKind] = useState<Kind>('all');
   /** The row the preview pane shows. */
   const [selected, setSelected] = useState<Character | null>(null);
 
-  useEffect(() => {
-    let current = true;
-    const stop = onCatalogProgress((step) => current && setProgress(step));
-    setLoaded({ state: 'loading' });
-    characterList(root).then(
-      (characters) => current && setLoaded({ state: 'ready', characters }),
-      (error: unknown) => current && setLoaded({ state: 'failed', error: String(error) }),
-    );
-    return () => {
-      current = false;
-      void stop.then((unlisten) => unlisten());
-    };
-  }, [root]);
-
   const rows = useMemo(() => {
     if (loaded.state !== 'ready') return [];
     const needle = filter.trim().toLowerCase();
-    return loaded.characters.filter(
+    return loaded.value.filter(
       (character) =>
         (kind === 'all' || character.kind === kind) &&
         (character.name.includes(needle) || (character.display?.toLowerCase().includes(needle) ?? false)),
@@ -73,14 +57,10 @@ export function CharactersView({
     );
   }
   if (loaded.state === 'failed') {
-    return (
-      <p className="grid min-w-0 flex-1 place-items-center px-10 text-center text-xs text-destructive">
-        {loaded.error}
-      </p>
-    );
+    return <ErrorPanel title="Characters are not available" error={loaded.error} onRetry={retry} />;
   }
 
-  const all = loaded.characters;
+  const all = loaded.value;
   return (
     <div className="flex min-w-0 flex-1">
       <main aria-label="Characters" className="flex min-w-0 flex-1 flex-col">
@@ -129,7 +109,7 @@ export function CharactersView({
               onClick={() => setSelected(character)}
               onDoubleClick={() => onOpen(character)}
               className={`grid h-6 cursor-default items-center gap-3 px-3 ${
-                selected?.name === character.name ? 'bg-primary/15 text-foreground' : 'hover:bg-secondary'
+                selected?.name === character.name ? 'row-selected' : 'hover:bg-secondary'
               }`}
               style={grid}
             >

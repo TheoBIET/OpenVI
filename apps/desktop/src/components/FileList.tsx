@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronRight } from 'lucide-react';
 import { type KeyboardEvent, type MouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { formatOffset, formatSize, typeLabel } from '../lib/format';
@@ -11,9 +11,28 @@ type FileListProps = {
   onSelect: (path: string) => void;
   onActivate: (entry: Entry) => void;
   onUp: () => void;
+  /** Said in place of the rows when there are none. */
+  empty: string;
   /** A right click on an entry, or the menu key on the selected one, at window coordinates. */
   onMenu: (entry: Entry, x: number, y: number) => void;
 };
+
+type SortKey = 'name' | 'size' | 'offset' | 'archive';
+type Sort = { key: SortKey; descending: boolean };
+
+/** Entries of a group in the order picked; null: as they came (the backend sorts by name). */
+function sortEntries(entries: Entry[], sort: Sort | null): Entry[] {
+  if (!sort) return entries;
+  const { key } = sort;
+  const sign = sort.descending ? -1 : 1;
+  if (key === 'name' || key === 'archive') {
+    const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+    const text = (entry: Entry) => (key === 'name' ? entry.name : (entry.location ?? ''));
+    return [...entries].sort((a, b) => sign * collator.compare(text(a), text(b)));
+  }
+  const number = (entry: Entry) => (key === 'size' ? (entry.items ?? entry.size) : (entry.offset ?? 0));
+  return [...entries].sort((a, b) => sign * (number(a) - number(b)));
+}
 
 type Group = { label: string; entries: Entry[] };
 
@@ -40,6 +59,11 @@ const headerHeight = 32;
 const rowHeight = 24;
 /** Lines rendered above and below the viewport, so fast scrolling does not show blanks. */
 const overscan = 400;
+
+/** How long a pause ends the name being typed to jump to. */
+const typingPause = 800;
+
+const rowId = (path: string) => `row:${path}`;
 
 /** Folders first, archives next, then the other types alphabetically, as in the backend's sort. */
 function groupByType(entries: Entry[]): Group[] {
@@ -88,8 +112,14 @@ function lineAt(lines: Line[], y: number): number {
   return low;
 }
 
-export function FileList({ entries, selected, onSelect, onActivate, onUp, onMenu }: FileListProps) {
-  const groups = useMemo(() => groupByType(entries), [entries]);
+export function FileList({ entries, selected, onSelect, onActivate, onUp, empty, onMenu }: FileListProps) {
+  const [sort, setSort] = useState<Sort | null>(null);
+  const groups = useMemo(
+    () => groupByType(entries).map((group) => ({ ...group, entries: sortEntries(group.entries, sort) })),
+    [entries, sort],
+  );
+  /** Letters typed in a row to jump to a name. */
+  const typed = useRef({ text: '', at: 0 });
   /** Group labels folded to their header; kept while browsing, so a type stays folded from folder to folder. */
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const { lines, height } = useMemo(() => layOut(groups, collapsed), [groups, collapsed]);
@@ -130,6 +160,12 @@ export function FileList({ entries, selected, onSelect, onActivate, onUp, onMenu
     }
   }
 
+  function pick(entry: Entry | undefined) {
+    if (!entry) return;
+    onSelect(entry.path);
+    reveal(entry.path);
+  }
+
   /** Folds or unfolds `label`; Ctrl or Cmd folds or unfolds every group. */
   function toggle(label: string, event: MouseEvent) {
     const element = scroller.current;
@@ -150,14 +186,19 @@ export function FileList({ entries, selected, onSelect, onActivate, onUp, onMenu
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const index = ordered.findIndex((entry) => entry.path === selected);
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    const page = Math.max(Math.floor(viewport.height / rowHeight) - 1, 1);
+    const targets: Record<string, number> = {
+      ArrowDown: index + 1,
+      ArrowUp: index - 1,
+      PageDown: index + page,
+      PageUp: index - page,
+      Home: 0,
+      End: ordered.length - 1,
+    };
+    const target = event.altKey ? undefined : targets[event.key];
+    if (target !== undefined) {
       event.preventDefault();
-      const step = event.key === 'ArrowDown' ? 1 : -1;
-      const next = ordered[Math.min(Math.max(index + step, 0), ordered.length - 1)];
-      if (next) {
-        onSelect(next.path);
-        reveal(next.path);
-      }
+      pick(ordered[Math.min(Math.max(target, 0), ordered.length - 1)]);
     } else if (event.key === 'Enter') {
       const entry = ordered[index];
       if (entry) onActivate(entry);
@@ -169,6 +210,14 @@ export function FileList({ entries, selected, onSelect, onActivate, onUp, onMenu
       if (!entry || !row) return;
       event.preventDefault();
       onMenu(entry, row.left + 40, row.bottom);
+    } else if (/^[\w.-]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const continues = event.timeStamp - typed.current.at < typingPause;
+      const text = (continues ? typed.current.text : '') + event.key.toLowerCase();
+      typed.current = { text, at: event.timeStamp };
+      // A longer word may still match the row one is on; a first letter moves on from it.
+      const from = text.length > 1 ? Math.max(index, 0) : index + 1;
+      const after = ordered.slice(from).find((entry) => entry.name.toLowerCase().startsWith(text));
+      pick(after ?? ordered.find((entry) => entry.name.toLowerCase().startsWith(text)));
     }
   }
 
@@ -182,16 +231,22 @@ export function FileList({ entries, selected, onSelect, onActivate, onUp, onMenu
   return (
     <section
       tabIndex={0}
-      onKeyDown={onKeyDown}
+      role="grid"
       aria-label="Items"
-      className="flex min-w-0 flex-1 flex-col overflow-hidden outline-none"
+      aria-rowcount={entries.length}
+      aria-activedescendant={selected ? rowId(selected) : undefined}
+      onKeyDown={onKeyDown}
+      className="flex min-w-0 flex-1 flex-col overflow-hidden focus-visible:-outline-offset-2"
     >
-      <div className={`${columns} h-7 shrink-0 border-b border-border bg-card px-3 text-xs text-muted-foreground`}>
-        <span>Name</span>
-        <span>Type</span>
-        <span className="text-right">Size</span>
-        {extra === 'offset' && <span className="text-right">Offset</span>}
-        {extra === 'archive' && <span>Archive</span>}
+      <div
+        role="row"
+        className={`${columns} h-7 shrink-0 border-b border-border bg-card px-3 text-xs text-muted-foreground`}
+      >
+        <SortHeader label="Name" sortKey="name" sort={sort} onSort={setSort} />
+        <span role="columnheader">Type</span>
+        <SortHeader label="Size" sortKey="size" sort={sort} onSort={setSort} right />
+        {extra === 'offset' && <SortHeader label="Offset" sortKey="offset" sort={sort} onSort={setSort} right />}
+        {extra === 'archive' && <SortHeader label="Archive" sortKey="archive" sort={sort} onSort={setSort} />}
       </div>
       <div className="relative min-h-0 flex-1">
         {pinned && (
@@ -199,7 +254,7 @@ export function FileList({ entries, selected, onSelect, onActivate, onUp, onMenu
             group={pinned}
             collapsed={collapsed.has(pinned.label)}
             onToggle={toggle}
-            className="absolute top-0 right-2 left-0 z-10 bg-background/95 backdrop-blur-sm"
+            className="absolute top-0 right-2 left-0 z-10 bg-background"
           />
         )}
         <div
@@ -209,7 +264,7 @@ export function FileList({ entries, selected, onSelect, onActivate, onUp, onMenu
           }
           className="absolute inset-0 overflow-auto"
         >
-          {groups.length === 0 && <p className="px-3 py-6 text-center text-muted-foreground">No items match.</p>}
+          {groups.length === 0 && <p className="px-3 py-6 text-center text-muted-foreground">{empty}</p>}
           <div className="relative" style={{ height: height + 8 }}>
             {visible.map((line) =>
               line.header ? (
@@ -239,6 +294,43 @@ export function FileList({ entries, selected, onSelect, onActivate, onUp, onMenu
         </div>
       </div>
     </section>
+  );
+}
+
+/** A column title that sorts the rows of every group: up, down, then back to the order they came in. */
+function SortHeader({
+  label,
+  sortKey,
+  sort,
+  onSort,
+  right = false,
+}: {
+  label: string;
+  sortKey: SortKey;
+  sort: Sort | null;
+  onSort: (sort: Sort | null) => void;
+  right?: boolean;
+}) {
+  const active = sort?.key === sortKey ? sort : null;
+  // Names sort up first, numbers down first: the biggest is what one looks for.
+  const first = sortKey === 'size';
+  let next: Sort | null = { key: sortKey, descending: first };
+  if (active) next = active.descending === first ? { key: sortKey, descending: !first } : null;
+  let direction: 'ascending' | 'descending' | 'none' = 'none';
+  if (active) direction = active.descending ? 'descending' : 'ascending';
+  return (
+    <span role="columnheader" aria-sort={direction} className={`flex ${right ? 'justify-end' : ''}`}>
+      <button
+        type="button"
+        tabIndex={-1}
+        title={`Sort by ${label.toLowerCase()}`}
+        onClick={() => onSort(next)}
+        className={`inline-flex items-center gap-1 hover:text-foreground ${active ? 'text-foreground' : ''}`}
+      >
+        {label}
+        {active && (active.descending ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />)}
+      </button>
+    </span>
   );
 }
 
@@ -299,6 +391,7 @@ function Row({
   const unnamed = entry.kind === 'resource' && entry.name.startsWith('0x');
   return (
     <div
+      id={rowId(entry.path)}
       role="row"
       aria-selected={selected}
       onClick={() => onSelect(entry.path)}
@@ -310,7 +403,7 @@ function Row({
       }}
       style={{ top, height: rowHeight }}
       className={`${columns} absolute inset-x-0 cursor-default px-3 ${
-        selected ? 'bg-primary/15 text-foreground shadow-[inset_2px_0_0_var(--color-primary)]' : 'hover:bg-secondary'
+        selected ? 'row-selected' : 'hover:bg-secondary'
       }`}
     >
       <span className="flex min-w-0 items-center gap-2">

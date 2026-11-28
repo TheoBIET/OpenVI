@@ -1,18 +1,23 @@
 import { ArrowLeft, Box, Crosshair, Map as MapIcon, Plane, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { type CatalogProgress, onCatalogProgress } from '../lib/catalog';
 import { at, type MapArea, mapArea, type MapInfo, mapInfo, mapPoints } from '../lib/map';
 import type { MapHandle, MapPoints } from '../lib/mapScene';
+import { ErrorPanel } from './ErrorPanel';
 import { LoadingPanel, StepProgress } from './LoadingPanel';
 import { ModelView } from './ModelView';
 import { PreviewPane, PreviewSection, Properties } from './preview';
+import { useSection } from './useSection';
 import { WorldView } from './WorldView';
 
-type Loaded =
-  | { state: 'loading' }
-  | { state: 'ready'; info: MapInfo; points: MapPoints }
-  | { state: 'failed'; error: string };
+type MapData = { info: MapInfo; points: MapPoints };
+
+/** Everything the map shows: what it places, and the module that draws it. */
+async function loadMap(root: string): Promise<MapData> {
+  const info = await mapInfo(root);
+  const [buffer, scene] = await Promise.all([mapPoints(root), import('../lib/mapScene')]);
+  return { info, points: scene.readPoints(buffer) };
+}
 
 /**
  * The map from above, in the spirit of CodeWalker: every entity the map files place, coloured by height. The filter
@@ -30,8 +35,7 @@ export function MapView({
   /** A point to centre on when the map opens (from the Interiors section), metres. */
   focus: { x: number; y: number } | null;
 }) {
-  const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
-  const [progress, setProgress] = useState<CatalogProgress | null>(null);
+  const { loaded, progress, retry } = useSection(root, () => loadMap(root));
   const [picked, setPicked] = useState<number | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const handle = useRef<MapHandle | null>(null);
@@ -58,31 +62,15 @@ export function MapView({
   }
 
   useEffect(() => {
-    let current = true;
-    const stop = onCatalogProgress((step) => current && setProgress(step));
-    setLoaded({ state: 'loading' });
-    mapInfo(root)
-      .then((info) => Promise.all([info, mapPoints(root), import('../lib/mapScene')]))
-      .then(
-        ([info, buffer, scene]) => current && setLoaded({ state: 'ready', info, points: scene.readPoints(buffer) }),
-        (error: unknown) => current && setLoaded({ state: 'failed', error: String(error) }),
-      );
-    return () => {
-      current = false;
-      void stop.then((unlisten) => unlisten());
-    };
-  }, [root]);
-
-  useEffect(() => {
     if (loaded.state !== 'ready' || !host.current || mapHidden) return;
     let disposed = false;
     const element = host.current;
     void import('../lib/mapScene').then(({ mountMap }) => {
       if (disposed) return;
       const interiors = new Float32Array(
-        loaded.info.interiors.flatMap((interior) => [interior.position[0], interior.position[1]]),
+        loaded.value.info.interiors.flatMap((interior) => [interior.position[0], interior.position[1]]),
       );
-      handle.current = mountMap(element, loaded.points, interiors, setPicked);
+      handle.current = mountMap(element, loaded.value.points, interiors, setPicked);
       if (focus) handle.current.focus(focus.x, focus.y, 400);
     });
     return () => {
@@ -98,7 +86,7 @@ export function MapView({
     const needle = filter.trim().toLowerCase();
     if (!needle) return null;
     const found = new Set<number>();
-    loaded.info.models.forEach((name, index) => {
+    loaded.value.info.models.forEach((name, index) => {
       if (name.toLowerCase().includes(needle)) found.add(index);
     });
     return found;
@@ -123,8 +111,8 @@ export function MapView({
   const matchingCount = useMemo(() => {
     if (loaded.state !== 'ready' || !matching) return 0;
     let count = 0;
-    for (let index = 0; index < loaded.points.count; index++)
-      if (matching.has(at(loaded.points.models, index))) count++;
+    const { points } = loaded.value;
+    for (let index = 0; index < points.count; index++) if (matching.has(at(points.models, index))) count++;
     return count;
   }, [loaded, matching]);
 
@@ -139,14 +127,10 @@ export function MapView({
     );
   }
   if (loaded.state === 'failed') {
-    return (
-      <p className="grid min-w-0 flex-1 place-items-center px-10 text-center text-xs text-destructive">
-        {loaded.error}
-      </p>
-    );
+    return <ErrorPanel title="The map is not available" error={loaded.error} onRetry={retry} />;
   }
 
-  const { info, points } = loaded;
+  const { info, points } = loaded.value;
   if (world) return <WorldView root={root} points={points} start={world} onBack={() => setWorld(null)} />;
   if (area) {
     const back = (
@@ -183,7 +167,7 @@ export function MapView({
             <StepProgress step={progress} idle="Starting…" />
           </div>
         ) : (
-          <p className="text-destructive">{area.error}</p>
+          <ErrorPanel title="This area cannot be shown" error={area.error} />
         )}
         {back}
       </main>
@@ -205,7 +189,7 @@ export function MapView({
           </span>
           <button
             type="button"
-            title="Fly through the world from the centre of the view"
+            title="Fly through the world from the centre of the view (each 128 m block takes about a minute the first time)"
             onClick={() => {
               const centre = handle.current?.center();
               if (centre) setWorld(centre);
@@ -217,7 +201,7 @@ export function MapView({
           </button>
           <button
             type="button"
-            title="See the area around the centre of the view in 3D (100 m around)"
+            title="See 100 m around the centre of the view in 3D (a minute or more the first time)"
             onClick={() => {
               const centre = handle.current?.center();
               if (centre) openArea(centre.x, centre.y);

@@ -6,61 +6,85 @@ import {
   Film,
   FolderTree,
   Languages,
+  type LucideIcon,
   Map as MapIcon,
   Music,
   Shirt,
   Users,
 } from 'lucide-react';
+import { Fragment, type KeyboardEvent } from 'react';
 
-export type Section =
-  | 'explorer'
-  | 'vehicles'
-  | 'characters'
-  | 'clothes'
-  | 'weapons'
-  | 'animations'
-  | 'cutscenes'
-  | 'audio'
-  | 'text'
-  | 'map'
-  | 'interiors';
+import type { Section } from '../lib/places';
+import { sectionGroups, sectionKey, sections } from '../lib/sections';
 
-const sections: { id: Section; label: string; icon: typeof Car; ready: boolean }[] = [
-  { id: 'explorer', label: 'Explorer', icon: FolderTree, ready: true },
-  { id: 'vehicles', label: 'Vehicles', icon: Car, ready: true },
-  { id: 'characters', label: 'Characters', icon: Users, ready: true },
-  { id: 'clothes', label: 'Clothes', icon: Shirt, ready: true },
-  { id: 'weapons', label: 'Weapons', icon: Crosshair, ready: true },
-  { id: 'animations', label: 'Animations', icon: Clapperboard, ready: true },
-  { id: 'cutscenes', label: 'Cutscenes', icon: Film, ready: true },
-  { id: 'audio', label: 'Audio', icon: Music, ready: true },
-  { id: 'text', label: 'Text', icon: Languages, ready: true },
-  { id: 'map', label: 'Map', icon: MapIcon, ready: true },
-  { id: 'interiors', label: 'Interiors', icon: DoorOpen, ready: true },
-];
+const icons: Record<Section, LucideIcon> = {
+  explorer: FolderTree,
+  vehicles: Car,
+  characters: Users,
+  clothes: Shirt,
+  weapons: Crosshair,
+  animations: Clapperboard,
+  cutscenes: Film,
+  audio: Music,
+  text: Languages,
+  map: MapIcon,
+  interiors: DoorOpen,
+};
 
-/** The explorer, then the catalogs built from the game data: one tab each. */
+/** The explorer, then the sections built from the game data, by family; arrows move between the tabs. */
 export function SectionTabs({ current, onSelect }: { current: Section; onSelect: (section: Section) => void }) {
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    const index = sections.findIndex((section) => section.id === current);
+    let next: number;
+    if (event.key === 'ArrowRight') next = (index + 1) % sections.length;
+    else if (event.key === 'ArrowLeft') next = (index - 1 + sections.length) % sections.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = sections.length - 1;
+    else return;
+    event.preventDefault();
+    const target = sections[next];
+    if (!target) return;
+    onSelect(target.id);
+    event.currentTarget.querySelector<HTMLElement>(`[data-section="${target.id}"]`)?.focus();
+  }
+
   return (
-    <nav aria-label="Sections" className="flex h-8 shrink-0 items-end gap-1 border-b border-border px-2">
-      {sections.map(({ id, label, icon: Icon, ready }) => (
-        <button
-          key={id}
-          type="button"
-          role="tab"
-          aria-selected={current === id}
-          disabled={!ready}
-          title={ready ? undefined : 'Coming next'}
-          onClick={() => onSelect(id)}
-          className={`relative inline-flex h-7 items-center gap-1.5 rounded-t-md px-3 text-xs transition-colors disabled:opacity-35 ${
-            current === id ? 'bg-card text-foreground' : 'text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <Icon className="size-3.5" />
-          {label}
-          {current === id && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent-gradient" />}
-        </button>
+    <div
+      role="tablist"
+      aria-label="Sections"
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      className="flex h-8 shrink-0 [scrollbar-width:none] items-end gap-1 overflow-x-auto overflow-y-hidden border-b border-border px-2"
+    >
+      {sectionGroups.map((group, position) => (
+        <Fragment key={group[0]?.id}>
+          {position > 0 && <span aria-hidden="true" className="mx-1 mb-2 h-3.5 w-px shrink-0 bg-input" />}
+          {group.map(({ id, label, hint }) => {
+            const Icon = icons[id];
+            const selected = current === id;
+            const key = sectionKey(sections.findIndex((section) => section.id === id));
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                data-section={id}
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                title={key ? `${hint} (${key})` : hint}
+                onClick={() => onSelect(id)}
+                className={`relative inline-flex h-7 shrink-0 items-center gap-1.5 rounded-t-md px-3 text-xs transition-colors focus-visible:-outline-offset-2 ${
+                  selected ? 'bg-card text-foreground' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Icon className="size-3.5" />
+                {label}
+                {selected && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-accent-gradient" />}
+              </button>
+            );
+          })}
+        </Fragment>
       ))}
-    </nav>
+    </div>
   );
 }

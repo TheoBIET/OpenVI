@@ -204,7 +204,7 @@ function ResourcePreview({ root, entry }: { root: string; entry: Entry }) {
                   type="button"
                   onClick={() => setTexture(item.index)}
                   className={`flex h-6 w-full items-center gap-2 rounded-sm px-1.5 text-left ${
-                    item.index === texture ? 'bg-primary/15 text-foreground' : 'text-foreground hover:bg-muted'
+                    item.index === texture ? 'row-selected' : 'text-foreground hover:bg-muted'
                   }`}
                 >
                   <span className="truncate">{item.name || `texture ${item.index}`}</span>

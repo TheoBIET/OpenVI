@@ -109,7 +109,7 @@ export function DocumentView({ root, entry }: { root: string; entry: Entry }) {
         <span className="truncate text-foreground">{entry.name}</span>
         {text && (
           <>
-            <span className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px]">{language}</span>
+            <span className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs">{language}</span>
             <span className="font-mono tabular-nums">{text.text.split('\n').length.toLocaleString('en-US')} lines</span>
             {text.truncated && <span className="text-warning">first 8 MB only</span>}
             {prettifyError && <span className="truncate text-destructive">{prettifyError}</span>}
@@ -179,7 +179,7 @@ function ViewButton({
       aria-pressed={active}
       onClick={onClick}
       className={`inline-flex h-6 items-center gap-1 rounded-sm px-1.5 ${
-        active ? 'bg-primary/15 text-foreground' : 'text-foreground hover:bg-muted'
+        active ? 'row-selected' : 'text-foreground hover:bg-muted'
       }`}
     >
       <Icon className="size-3.5" />

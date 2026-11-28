@@ -69,7 +69,7 @@ export function WorldView({
   return (
     <main aria-label="World" className="relative flex min-w-0 flex-1">
       <div ref={host} className="absolute inset-0" />
-      <div className="absolute top-3 left-3 flex items-center gap-2 rounded-lg border border-border bg-card/90 p-2 text-xs backdrop-blur">
+      <div className="absolute top-3 left-3 flex items-center gap-2 rounded-md border border-border bg-card p-2 text-xs">
         <button
           type="button"
           onClick={onBack}
@@ -91,7 +91,7 @@ export function WorldView({
       </div>
       <aside
         aria-label="Environment"
-        className="absolute top-3 right-3 w-64 rounded-lg border border-border bg-card/90 p-3 text-xs backdrop-blur"
+        className="absolute top-3 right-3 w-64 rounded-md border border-border bg-card p-3 text-xs"
       >
         <header className="mb-2 flex items-center gap-2">
           <Sun className="size-3.5 text-primary" />
@@ -166,7 +166,7 @@ export function WorldView({
         </p>
       </aside>
       {status && (
-        <div className="absolute bottom-3 left-3 rounded-lg border border-border bg-card/90 px-3 py-2 font-mono text-xs text-muted-foreground backdrop-blur">
+        <div className="absolute bottom-3 left-3 rounded-md border border-border bg-card px-3 py-2 font-mono text-xs text-muted-foreground">
           <p className="flex items-center gap-2 text-foreground">
             <Compass className="size-3.5 text-primary" />
             {compass[Math.round(status.heading / 45) % 8]} {status.heading.toFixed(0)}° · {status.fps} fps

@@ -1,5 +1,5 @@
 import { open } from '@tauri-apps/plugin-dialog';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Activity, type ReactNode, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AnimationsView } from './components/AnimationsView';
 import { AudioView } from './components/AudioView';
@@ -12,24 +12,21 @@ import { DocumentView, isViewable } from './components/DocumentView';
 import { EmptyState } from './components/EmptyState';
 import { FileList } from './components/FileList';
 import { FolderTree } from './components/FolderTree';
+import { HelpDialog } from './components/HelpDialog';
 import { InteriorsView } from './components/InteriorsView';
 import { MapView } from './components/MapView';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { ScanPanel } from './components/ScanPanel';
-import { type Section, SectionTabs } from './components/SectionTabs';
-import { StatusBar } from './components/StatusBar';
+import { SectionTabs } from './components/SectionTabs';
+import { type Notice, StatusBar } from './components/StatusBar';
 import { TextView } from './components/TextView';
-import { Toolbar } from './components/Toolbar';
+import { type PathStep, Toolbar } from './components/Toolbar';
 import { VehiclePreview } from './components/VehiclePreview';
 import { VehiclesView } from './components/VehiclesView';
 import { WeaponPreview } from './components/WeaponPreview';
 import { WeaponsView } from './components/WeaponsView';
-import type { Vehicle } from './lib/catalog';
-import type { Character } from './lib/characters';
-import type { Garment } from './lib/clothes';
 import { entryMenu, type MenuAt } from './lib/entryMenu';
 import {
-  type Crumb,
   type Entry,
   isArchivePath,
   isTreeEntry,
@@ -47,56 +44,23 @@ import {
   indexStatus,
   onIndexProgress,
   searchIndex,
+  stopIndex,
 } from './lib/index';
-import type { Weapon } from './lib/weapons';
+import {
+  type History,
+  itemName,
+  listOf,
+  type Place,
+  type Section,
+  sectionOf,
+  type SectionPlace,
+  sectionRoot,
+  upFrom,
+  visit,
+} from './lib/places';
+import { sectionInfo, sections } from './lib/sections';
 
 const lastFolderKey = 'openvi.lastGameFolder';
-
-/** Path of the breadcrumb that stands for search results; it is not a place to navigate to. */
-const searchCrumb = '#search';
-
-/** Path of the breadcrumb that stands for an open document. */
-const viewerCrumb = '#viewer';
-
-/** Path of the breadcrumb that stands for the vehicle catalog. */
-const vehiclesCrumb = '#vehicles';
-
-/** Path of the breadcrumb that stands for the vehicle shown in 3D. */
-const vehicleCrumb = '#vehicle';
-
-/** Paths of the breadcrumbs that stand for the character list and the character shown in 3D. */
-const charactersCrumb = '#characters';
-const characterCrumb = '#character';
-
-/** Paths of the breadcrumbs that stand for the weapon list and the weapon shown in 3D. */
-const weaponsCrumb = '#weapons';
-const weaponCrumb = '#weapon';
-
-/** Paths of the breadcrumbs that stand for the clothes list and the garment shown in 3D. */
-const clothesCrumb = '#clothes';
-const garmentCrumb = '#garment';
-
-/** Path of the breadcrumb that stands for the Animations section. */
-const animationsCrumb = '#animations';
-
-/** Path of the breadcrumb that stands for the Text section. */
-const textCrumb = '#text';
-
-/** Path of the breadcrumb that stands for the Audio section. */
-const audioCrumb = '#audio';
-
-/** Path of the breadcrumb that stands for the Cutscenes section. */
-const cutscenesCrumb = '#cutscenes';
-
-/** Path of the breadcrumb that stands for the Map section. */
-const mapCrumb = '#map';
-
-/** Path of the breadcrumb that stands for the Interiors section. */
-const interiorsCrumb = '#interiors';
-
-type History = { stack: string[]; index: number };
-
-type Search = { query: string; entries: Entry[]; truncated: boolean };
 
 function percent(done: number, total: number): string {
   return `${Math.round((done * 100) / Math.max(total, 1))}%`;
@@ -110,49 +74,57 @@ function describeIndexing(step: IndexProgress): string {
   return where;
 }
 
+/** Whether a key press belongs to what has the focus (a text being typed, the code editor, a slider, a dialog). */
+function typing(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      target.closest('input:not([type="checkbox"]), textarea, select, .monaco-editor, dialog, [role="menu"]') !== null)
+  );
+}
+
 export function App() {
   const [root, setRoot] = useState<string | null>(null);
   const [listing, setListing] = useState<Listing | null>(null);
   const [history, setHistory] = useState<History>({ stack: [], index: -1 });
   const [tree, setTree] = useState<Record<string, Entry[]>>({});
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const [filter, setFilter] = useState('');
+  /** What is typed in the filter box, per section. */
+  const [filters, setFilters] = useState<Partial<Record<Section, string>>>({});
   const [selected, setSelected] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   /** The archive being opened, while its listing is on its way. */
   const [opening, setOpening] = useState<string | null>(null);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
-  /** Search results replace the listing until the user navigates. */
-  const [search, setSearch] = useState<Search | null>(null);
   const [status, setStatus] = useState<IndexStatus | null>(null);
   /** Non-null while an indexing pass runs. */
   const [indexing, setIndexing] = useState<IndexProgress | null>(null);
-  /** A file or resource opened in place of the list. */
-  const [viewer, setViewer] = useState<Entry | null>(null);
-  /** The vehicle catalog, shown in place of the list. */
-  const [section, setSection] = useState<Section>('explorer');
-  const vehiclesOpen = section === 'vehicles';
-  const setVehiclesOpen = (open: boolean) => setSection(open ? 'vehicles' : 'explorer');
-  /** A vehicle of the catalog shown in 3D. */
-  const [vehicle, setVehicle] = useState<Vehicle | null>(null);
-  /** A character of the Characters section shown in 3D. */
-  const [character, setCharacter] = useState<Character | null>(null);
-  /** A weapon of the Weapons section shown in 3D. */
-  const [weapon, setWeapon] = useState<Weapon | null>(null);
-  /** A garment of the Clothes section shown in 3D. */
-  const [garment, setGarment] = useState<Garment | null>(null);
+  /** Sections opened since the folder was: they stay mounted, with what is selected and scrolled in them. */
+  const [visited, setVisited] = useState<ReadonlySet<Section>>(new Set());
   /** A point the Map centres on when it opens (an interior shown from its section). */
   const [mapFocus, setMapFocus] = useState<{ x: number; y: number } | null>(null);
   /** The menu a right click opened. */
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
-  /** In a catalog section rather than the explorer. */
-  const inCatalog = section !== 'explorer';
+  const [help, setHelp] = useState(false);
+  const filterBox = useRef<HTMLInputElement>(null);
   /** Only the latest navigation may show its listing: an archive scan can finish after the user moved on. */
   const latest = useRef(0);
   /** The archive being opened, for the progress listener (which outlives renders). */
   const openingRef = useRef<string | null>(null);
+  /** Where one last was in each section, for its tab. */
+  const lastPlaces = useRef(new Map<Section, Place>());
+  /** What was selected in each list, for coming back to it. */
+  const lastSelected = useRef(new Map<string, string>());
+
+  const place = history.stack[history.index] ?? null;
+  const section: Section = place ? sectionOf(place) : 'explorer';
+  const filter = filters[section] ?? '';
+  const setFilter = (text: string, of: Section = section) => setFilters((previous) => ({ ...previous, [of]: text }));
+
+  function fail(error: unknown) {
+    setNotice({ text: String(error), tone: 'error' });
+  }
 
   /** Lists a folder or an archive; null when it failed or a later navigation superseded it. */
   async function load(rootPath: string, path: string): Promise<Listing | null> {
@@ -167,7 +139,7 @@ export function App() {
       if (archive) void refreshStatus(rootPath);
       return ticket === latest.current ? next : null;
     } catch (failure) {
-      if (ticket === latest.current) setError(String(failure));
+      if (ticket === latest.current) fail(failure);
       return null;
     } finally {
       if (ticket === latest.current) {
@@ -185,22 +157,63 @@ export function App() {
     }
   }
 
-  /** Shows `next` in the list, with `select` selected, and opens its ancestors in the tree. */
-  function show(next: Listing, select: string | null = null) {
+  /** Shows `next` in the list, with `select` (or what was selected there) selected, its ancestors open in the tree. */
+  function show(next: Listing, select: string | null) {
     setListing(next);
-    setSearch(null);
-    setViewer(null);
-    setVehiclesOpen(false);
-    setVehicle(null);
-    setCharacter(null);
-    setWeapon(null);
-    setGarment(null);
     setTree((previous) => ({ ...previous, [next.path]: next.entries.filter(isTreeEntry) }));
     setExpanded((previous) => new Set([...previous, ...next.crumbs.map((crumb) => crumb.path)]));
-    setSelected(select);
-    setFilter('');
+    setSelected(select ?? lastSelected.current.get(next.path) ?? null);
+    setFilter('', 'explorer');
     setNotice(null);
-    setError(null);
+  }
+
+  /** Makes what `target` rests on ready; false when it could not be (or a later navigation won). */
+  async function prepare(target: Place, select: string | null = null): Promise<boolean> {
+    const list = listOf(target);
+    if (!root || list?.kind !== 'list') {
+      // Nothing to list, but a scan under way must not bring its archive back over this place.
+      latest.current += 1;
+      openingRef.current = null;
+      setOpening(null);
+      return true;
+    }
+    if (list.path === listing?.path) {
+      latest.current += 1;
+      openingRef.current = null;
+      setOpening(null);
+      if (select) setSelected(select);
+      return true;
+    }
+    const next = await load(root, list.path);
+    if (!next) return false;
+    show(next, select);
+    return true;
+  }
+
+  /** Remembers where one is, so its section's tab leads back here. */
+  function remember(target: Place) {
+    lastPlaces.current.set(sectionOf(target), target);
+    if (target.kind === 'section') setVisited((previous) => new Set(previous).add(target.section));
+  }
+
+  async function go(target: Place, select: string | null = null) {
+    if (!(await prepare(target, select))) return;
+    remember(target);
+    setHistory((previous) => visit(previous, target));
+  }
+
+  async function travel(step: -1 | 1) {
+    const target = history.stack[history.index + step];
+    if (!target) return;
+    const index = history.index + step;
+    if (!(await prepare(target))) return;
+    remember(target);
+    setHistory((previous) => ({ ...previous, index }));
+  }
+
+  function select(path: string) {
+    setSelected(path);
+    if (listing) lastSelected.current.set(listing.path, path);
   }
 
   async function openGameFolder(path: string) {
@@ -210,11 +223,18 @@ export function App() {
       return;
     }
     localStorage.setItem(lastFolderKey, next.path);
+    lastPlaces.current.clear();
+    lastSelected.current.clear();
     setRoot(next.path);
     setTree({});
     setExpanded(new Set());
-    show(next);
-    setHistory({ stack: [next.path], index: 0 });
+    setVisited(new Set());
+    setFilters({});
+    setMapFocus(null);
+    show(next, null);
+    const first: Place = { kind: 'list', path: next.path };
+    lastPlaces.current.set('explorer', first);
+    setHistory({ stack: [first], index: 0 });
     void refreshStatus(next.path);
   }
 
@@ -223,87 +243,11 @@ export function App() {
     if (typeof path === 'string') await openGameFolder(path);
   }
 
-  async function navigate(path: string, select: string | null = null) {
-    if (path === vehiclesCrumb) setVehicle(null);
-    if (path === charactersCrumb) setCharacter(null);
-    if (path === weaponsCrumb) setWeapon(null);
-    if (path === clothesCrumb) setGarment(null);
-    if (
-      !root ||
-      path === searchCrumb ||
-      path === viewerCrumb ||
-      path === vehiclesCrumb ||
-      path === vehicleCrumb ||
-      path === charactersCrumb ||
-      path === characterCrumb ||
-      path === weaponsCrumb ||
-      path === weaponCrumb ||
-      path === clothesCrumb ||
-      path === garmentCrumb ||
-      path === animationsCrumb ||
-      path === textCrumb ||
-      path === audioCrumb ||
-      path === cutscenesCrumb ||
-      path === mapCrumb ||
-      path === interiorsCrumb
-    )
-      return;
-    if (path === listing?.path && !search) {
-      setViewer(null);
-      setVehiclesOpen(false);
-      if (select) setSelected(select);
-      return;
-    }
-    const next = await load(root, path);
-    if (!next) return;
-    show(next, select);
-    setHistory((previous) => {
-      const stack = [...previous.stack.slice(0, previous.index + 1), next.path];
-      return { stack, index: stack.length - 1 };
-    });
-  }
-
-  async function travel(step: -1 | 1) {
-    // Back from an open document returns to the list it was opened from.
-    if (viewer && step === -1) {
-      setViewer(null);
-      return;
-    }
-    if (vehicle && step === -1) {
-      setVehicle(null);
-      return;
-    }
-    if (character && step === -1) {
-      setCharacter(null);
-      return;
-    }
-    if (weapon && step === -1) {
-      setWeapon(null);
-      return;
-    }
-    if (garment && step === -1) {
-      setGarment(null);
-      return;
-    }
-    if (inCatalog && step === -1) {
-      setVehiclesOpen(false);
-      return;
-    }
-    // Back from search results returns to the listing they replaced.
-    if (search && step === -1) {
-      setSearch(null);
-      setFilter('');
-      setSelected(null);
-      setNotice(null);
-      return;
-    }
-    const index = history.index + step;
-    const path = history.stack[index];
-    if (!root || path === undefined) return;
-    const next = await load(root, path);
-    if (!next) return;
-    show(next);
-    setHistory((previous) => ({ ...previous, index }));
+  function openSection(next: Section) {
+    if (next === section) return;
+    const last = lastPlaces.current.get(next);
+    if (last) void go(last);
+    else if (next !== 'explorer') void go(sectionRoot(next));
   }
 
   async function toggleFolder(path: string) {
@@ -318,7 +262,7 @@ export function App() {
       try {
         next = await listDir(root, path);
       } catch (failure) {
-        setError(String(failure));
+        fail(failure);
         return;
       }
       setTree((previous) => ({ ...previous, [path]: next.entries.filter(isTreeEntry) }));
@@ -331,23 +275,17 @@ export function App() {
     if (!root || !query) return;
     try {
       const view = await searchIndex(root, query);
-      setSearch({ query, ...view });
-      setViewer(null);
-      setVehiclesOpen(false);
-      setVehicle(null);
       setSelected(null);
-      setError(null);
+      setFilter(query, 'explorer');
+      await go({ kind: 'search', query, ...view });
       if (view.truncated) {
-        setNotice(`Showing the first ${view.entries.length.toLocaleString('en-US')} matches; refine the search.`);
-      } else if (view.entries.length > 0) {
-        setNotice(null);
-      } else if (status?.archives) {
-        setNotice(`No indexed resource has “${query}” in its name.`);
+        const count = view.entries.length.toLocaleString('en-US');
+        setNotice({ text: `Showing the first ${count} matches; refine the search.`, tone: 'info' });
       } else {
-        setNotice('The index is empty: click Index to scan every archive, or open archives one by one.');
+        setNotice(null);
       }
     } catch (failure) {
-      setError(String(failure));
+      fail(failure);
     }
   }
 
@@ -358,31 +296,38 @@ export function App() {
     try {
       const report = await indexGame(root);
       const parts = [
-        `Index up to date: ${report.indexed} archive${report.indexed === 1 ? '' : 's'} scanned`,
+        `${report.stopped ? 'Indexing stopped' : 'Index up to date'}: ${report.indexed} archive${report.indexed === 1 ? '' : 's'} scanned`,
         `${report.unchanged} unchanged`,
       ];
-      if (report.failed.length > 0) parts.push(`${report.failed.length} failed (${report.failed[0]})`);
-      setNotice(parts.join(', '));
+      if (report.failed.length > 0) parts.push(`${report.failed.length} failed: ${report.failed.join('; ')}`);
+      setNotice({ text: parts.join(', '), tone: report.failed.length > 0 ? 'error' : 'info' });
     } catch (failure) {
-      setError(String(failure));
+      fail(failure);
     } finally {
       setIndexing(null);
       void refreshStatus(root);
     }
   }
 
+  /** Shows an entry on its own, over the list it is in. */
+  function view(entry: Entry) {
+    const from = place && listOf(place);
+    if (!from) return;
+    select(entry.path);
+    void go({ kind: 'viewer', entry, from });
+  }
+
   function activate(entry: Entry) {
     if (entry.kind === 'folder' || entry.kind === 'archive') {
-      void navigate(entry.path);
+      void go({ kind: 'list', path: entry.path });
     } else if (entry.location !== undefined) {
       // A search result opens its archive with the resource selected.
-      void navigate(archiveOf(entry.path), entry.path);
+      void go({ kind: 'list', path: archiveOf(entry.path) }, entry.path);
     } else if (isViewable(entry)) {
-      setSelected(entry.path);
-      setViewer(entry);
+      view(entry);
     } else if (entry.kind === 'resource') {
       // The properties panel shows the selected resource.
-      setSelected(entry.path);
+      select(entry.path);
     }
   }
 
@@ -390,10 +335,7 @@ export function App() {
     const opens = entry.kind === 'folder' || entry.kind === 'archive' || entry.location !== undefined;
     const items = entryMenu(entry, {
       open: opens || isViewable(entry) ? () => activate(entry) : null,
-      search: (query) => {
-        setFilter(query);
-        void runSearch(query);
-      },
+      search: (query) => void runSearch(query),
     });
     setMenu({ x, y, items });
   }
@@ -427,102 +369,232 @@ export function App() {
     };
   }, []);
 
-  const entries = search?.entries ?? listing?.entries;
+  const list = place ? listOf(place) : null;
+  const entries = list?.kind === 'search' ? list.entries : listing?.entries;
+  // Typing stays quick over hundreds of thousands of entries: the list follows when it can.
+  const needle = useDeferredValue(list?.kind === 'search' && filter.trim() === list.query ? '' : filter);
   const visible = useMemo(() => {
-    const needle = filter.trim().toLowerCase();
+    const text = needle.trim().toLowerCase();
     const all = entries ?? [];
-    return needle ? all.filter((entry) => entry.name.toLowerCase().includes(needle)) : all;
-  }, [entries, filter]);
+    return text ? all.filter((entry) => entry.name.toLowerCase().includes(text)) : all;
+  }, [entries, needle]);
 
   const rootCrumb = listing?.crumbs[0];
-  const parent = search ? undefined : listing?.crumbs.at(-2);
-  const selectedEntry = entries?.find((entry) => entry.path === selected);
-  const listCrumbs: Crumb[] =
-    search && rootCrumb
-      ? [rootCrumb, { name: `Search “${search.query}”`, path: searchCrumb }]
-      : (listing?.crumbs ?? []);
-  let crumbs = viewer ? [...listCrumbs, { name: viewer.name, path: viewerCrumb }] : listCrumbs;
-  if (vehiclesOpen && rootCrumb) crumbs = [rootCrumb, { name: 'Vehicles', path: vehiclesCrumb }];
-  if (vehiclesOpen && rootCrumb && vehicle) {
-    crumbs = [...crumbs, { name: vehicle.displayName ?? vehicle.model ?? vehicle.modelHash, path: vehicleCrumb }];
-  }
-  if (section === 'animations' && rootCrumb) crumbs = [rootCrumb, { name: 'Animations', path: animationsCrumb }];
-  if (section === 'text' && rootCrumb) crumbs = [rootCrumb, { name: 'Text', path: textCrumb }];
-  if (section === 'audio' && rootCrumb) crumbs = [rootCrumb, { name: 'Audio', path: audioCrumb }];
-  if (section === 'cutscenes' && rootCrumb) crumbs = [rootCrumb, { name: 'Cutscenes', path: cutscenesCrumb }];
-  if (section === 'map' && rootCrumb) crumbs = [rootCrumb, { name: 'Map', path: mapCrumb }];
-  if (section === 'interiors' && rootCrumb) crumbs = [rootCrumb, { name: 'Interiors', path: interiorsCrumb }];
-  if (section === 'characters' && rootCrumb) {
-    crumbs = [rootCrumb, { name: 'Characters', path: charactersCrumb }];
-    if (character) crumbs = [...crumbs, { name: character.name, path: characterCrumb }];
-  }
-  if (section === 'clothes' && rootCrumb) {
-    crumbs = [rootCrumb, { name: 'Clothes', path: clothesCrumb }];
-    if (garment) crumbs = [...crumbs, { name: garment.label, path: garmentCrumb }];
-  }
-  if (section === 'weapons' && rootCrumb) {
-    crumbs = [rootCrumb, { name: 'Weapons', path: weaponsCrumb }];
-    if (weapon) crumbs = [...crumbs, { name: weapon.name, path: weaponCrumb }];
-  }
+  const parent = listing?.crumbs.at(-2)?.path ?? null;
+  const selectedEntry = section === 'explorer' ? entries?.find((entry) => entry.path === selected) : undefined;
+
+  let up: Place | null = null;
+  if (place?.kind === 'search' && listing) up = { kind: 'list', path: listing.path };
+  else if (place) up = upFrom(place, parent, lastPlaces.current.get('explorer') ?? null);
   const goUp = () => {
-    if (viewer) setViewer(null);
-    else if (vehicle && vehiclesOpen) setVehicle(null);
-    else if (character && section === 'characters') setCharacter(null);
-    else if (weapon && section === 'weapons') setWeapon(null);
-    else if (garment && section === 'clothes') setGarment(null);
-    else if (inCatalog) setVehiclesOpen(false);
-    else if (search) void travel(-1);
-    else if (parent) void navigate(parent.path);
+    if (up) void go(up);
   };
+
+  // The path bar: the folders down to the list, or the section, then what is open on its own.
+  const steps: PathStep[] = [];
+  const step = (target: Place, name: string, title: string) =>
+    steps.push({ key: `${steps.length}:${title}`, name, title, onSelect: () => void go(target) });
+  if (place && rootCrumb) {
+    if (place.kind === 'section') {
+      step({ kind: 'list', path: rootCrumb.path }, rootCrumb.name, rootCrumb.path);
+      step(sectionRoot(place.section), sectionInfo(place.section).label, sectionInfo(place.section).hint);
+      const name = itemName(place);
+      if (name !== null) step(place, name, name);
+    } else if (list?.kind === 'search') {
+      step({ kind: 'list', path: rootCrumb.path }, rootCrumb.name, rootCrumb.path);
+      step(list, `Search “${list.query}”`, 'Search results');
+    } else {
+      for (const crumb of listing.crumbs) step({ kind: 'list', path: crumb.path }, crumb.name, crumb.path);
+    }
+    if (place.kind === 'viewer') step(place, place.entry.name, place.entry.path);
+    // Where one already is leads nowhere.
+    const last = steps.at(-1);
+    if (last) last.onSelect = null;
+  }
+
+  // Shortcuts of the whole window; the handlers change at every render, the listener does not.
+  const onKey = useRef<(event: globalThis.KeyboardEvent) => void>(() => undefined);
+  onKey.current = (event) => {
+    const command = event.ctrlKey || event.metaKey;
+    const inEditor = event.target instanceof HTMLElement && event.target.closest('.monaco-editor') !== null;
+    const run = (action: () => void) => {
+      event.preventDefault();
+      action();
+    };
+    if (event.key === 'F1') run(() => setHelp(true));
+    else if (command && event.key.toLowerCase() === 'o') run(() => void chooseGameFolder());
+    else if (!root || help) return;
+    else if (command && event.key.toLowerCase() === 'f' && !inEditor) run(() => filterBox.current?.select());
+    else if (command && !event.altKey && /^\d$/.test(event.key)) {
+      const target = sections[event.key === '0' ? 9 : Number(event.key) - 1];
+      if (target) run(() => openSection(target.id));
+    } else if (event.altKey && event.key === 'ArrowLeft') run(() => void travel(-1));
+    else if (event.altKey && event.key === 'ArrowRight') run(() => void travel(1));
+    else if (event.altKey && event.key === 'ArrowUp') run(goUp);
+    else if (typing(event.target)) return;
+    else if (event.key === '/') run(() => filterBox.current?.select());
+    else if (event.key === '?') run(() => setHelp(true));
+    else if (event.key === 'Escape') {
+      const open = place?.kind === 'viewer' || (place?.kind === 'section' && place.item !== null);
+      if (open) run(goUp);
+      else if (filter) run(() => setFilter(''));
+    }
+  };
+  useEffect(() => {
+    const listener = (event: globalThis.KeyboardEvent) => onKey.current(event);
+    // The mouse's Back and Forward buttons.
+    const buttons = (event: MouseEvent) => {
+      if (event.button === 3) void travelRef.current(-1);
+      else if (event.button === 4) void travelRef.current(1);
+    };
+    window.addEventListener('keydown', listener);
+    window.addEventListener('mouseup', buttons);
+    return () => {
+      window.removeEventListener('keydown', listener);
+      window.removeEventListener('mouseup', buttons);
+    };
+  }, []);
+  const travelRef = useRef(travel);
+  travelRef.current = travel;
+
   let indexText: string | null = null;
   if (indexing) indexText = describeIndexing(indexing);
   else if (status) {
-    indexText = `${status.archives.toLocaleString('en-US')} archives indexed · ${status.named.toLocaleString('en-US')} names`;
+    indexText = `${status.archives.toLocaleString('en-US')} archive${status.archives === 1 ? '' : 's'} indexed · ${status.named.toLocaleString('en-US')} names`;
   }
-
   let indexLabel: string | null = null;
   if (root) indexLabel = indexing ? `Indexing ${indexing.position}/${indexing.count}` : 'Index';
+
+  let shown: string | null = null;
+  if (section === 'explorer' && listing && place?.kind !== 'viewer') {
+    const total = entries?.length ?? 0;
+    const count = visible.length.toLocaleString('en-US');
+    shown = visible.length === total ? count : `${count} of ${total.toLocaleString('en-US')}`;
+    shown += total === 1 ? ' item' : ' items';
+  }
+
+  let empty = 'This folder is empty.';
+  if (needle.trim())
+    empty = `Nothing here has “${needle.trim()}” in its name. Search all looks in every indexed archive.`;
+  else if (list?.kind === 'search') {
+    empty = status?.archives
+      ? `No indexed resource has “${list.query}” in its name. Index scans the archives not indexed yet.`
+      : 'The index is empty: click Index to scan every archive, or open archives one by one.';
+  } else if (list && isArchivePath(list.path)) empty = 'No resource was found in this archive.';
+
+  const inSection = place?.kind === 'section' ? place : null;
+  const openItem = (item: SectionPlace) => void go(item);
+
+  /** The page of each section (its items are shown over it). */
+  function page(id: Section): ReactNode {
+    if (!root) return null;
+    const own = filters[id] ?? '';
+    switch (id) {
+      case 'vehicles':
+        return (
+          <VehiclesView
+            root={root}
+            filter={own}
+            onOpen={(item) => openItem({ kind: 'section', section: 'vehicles', item })}
+          />
+        );
+      case 'characters':
+        return (
+          <CharactersView
+            root={root}
+            filter={own}
+            onOpen={(item) => openItem({ kind: 'section', section: 'characters', item })}
+          />
+        );
+      case 'clothes':
+        return (
+          <ClothesView
+            root={root}
+            filter={own}
+            onOpen={(item) => openItem({ kind: 'section', section: 'clothes', item })}
+          />
+        );
+      case 'weapons':
+        return (
+          <WeaponsView
+            root={root}
+            filter={own}
+            onOpen={(item) => openItem({ kind: 'section', section: 'weapons', item })}
+          />
+        );
+      case 'animations':
+        return <AnimationsView root={root} filter={own} />;
+      case 'cutscenes':
+        return <CutscenesView root={root} filter={own} />;
+      case 'audio':
+        return <AudioView root={root} filter={own} />;
+      case 'text':
+        return <TextView root={root} filter={own} />;
+      case 'map':
+        return <MapView root={root} filter={own} focus={mapFocus} onFind={(model) => void runSearch(model)} />;
+      case 'interiors':
+        return (
+          <InteriorsView
+            root={root}
+            filter={own}
+            onShow={(interior) => {
+              setMapFocus({ x: interior.position[0], y: interior.position[1] });
+              setFilter('', 'map');
+              void go(sectionRoot('map'));
+            }}
+          />
+        );
+      default:
+        return null;
+    }
+  }
+
+  /** The item open on its own in a section. */
+  function item(open: SectionPlace): ReactNode {
+    if (!root || !open.item) return null;
+    if (open.section === 'vehicles') {
+      return <VehiclePreview root={root} vehicle={open.item} onFind={(model) => void runSearch(model)} />;
+    }
+    if (open.section === 'characters') return <CharacterPreview root={root} character={open.item} />;
+    if (open.section === 'clothes') return <GarmentPreview root={root} garment={open.item} />;
+    return <WeaponPreview root={root} weapon={open.item} />;
+  }
 
   return (
     <div className="flex h-full flex-col">
       <div className="h-0.5 shrink-0 bg-accent-gradient" />
       <Toolbar
-        crumbs={crumbs}
+        steps={steps}
         filter={filter}
-        canBack={inCatalog || viewer !== null || search !== null || history.index > 0}
+        filterHint={sectionInfo(section).filter}
+        filterRef={filterBox}
+        canBack={history.index > 0}
         canForward={history.index < history.stack.length - 1}
-        canUp={inCatalog || viewer !== null || parent !== undefined}
+        canUp={up !== null}
         onBack={() => void travel(-1)}
         onForward={() => void travel(1)}
         onUp={goUp}
-        onNavigate={(path) => void navigate(path)}
         onFilter={setFilter}
-        onSearch={(query) => void runSearch(query)}
+        onSearch={root && section === 'explorer' ? () => void runSearch(filter) : null}
         onOpenFolder={() => void chooseGameFolder()}
         indexLabel={indexLabel}
         indexing={indexing !== null}
         onIndex={() => void runIndex()}
+        onStopIndex={() => void stopIndex()}
+        onHelp={() => setHelp(true)}
       />
-      {root && (
-        <SectionTabs
-          current={section}
-          onSelect={(next) => {
-            setViewer(null);
-            setSection(next);
-          }}
-        />
-      )}
-      {root && listing && rootCrumb ? (
+      {root && <SectionTabs current={section} onSelect={openSection} />}
+      {root && listing && rootCrumb && place ? (
         <div className="flex min-h-0 flex-1">
-          {/* The folder tree belongs to the explorer; the catalogs take the whole width. */}
+          {/* The folder tree belongs to the explorer; the sections take the whole width. */}
           {section === 'explorer' && (
             <FolderTree
               root={{ name: rootCrumb.name, path: rootCrumb.path, kind: 'folder', size: 0, items: null }}
               tree={tree}
               expanded={expanded}
-              current={opening ?? (search ? searchCrumb : listing.path)}
+              current={opening ?? (list?.kind === 'search' ? '' : listing.path)}
               onToggle={(path) => void toggleFolder(path)}
-              onNavigate={(path) => void navigate(path)}
+              onNavigate={(path) => void go({ kind: 'list', path })}
               onActivate={activate}
               onMenu={openMenu}
             />
@@ -533,97 +605,48 @@ export function App() {
               progress={progress?.archive === opening ? progress : null}
             />
           )}
-          {!opening && viewer && <DocumentView root={root} entry={viewer} />}
-          {!opening && !viewer && vehiclesOpen && !vehicle && (
-            <VehiclesView root={root} filter={filter} onOpen={setVehicle} />
+          {!opening && place.kind === 'viewer' && <DocumentView root={root} entry={place.entry} />}
+          {/* Sections stay mounted once opened: what is selected and scrolled in them is there when one comes back. */}
+          {sections.map(({ id }) =>
+            visited.has(id) ? (
+              <Activity
+                key={`${root}:${id}`}
+                mode={!opening && section === id && !inSection?.item ? 'visible' : 'hidden'}
+              >
+                {page(id)}
+              </Activity>
+            ) : null,
           )}
-          {!opening && !viewer && vehiclesOpen && vehicle && (
-            <VehiclePreview
-              root={root}
-              vehicle={vehicle}
-              onFind={(model) => {
-                setFilter(model);
-                void runSearch(model);
-              }}
-            />
-          )}
-          {!opening && !viewer && section === 'characters' && !character && (
-            <CharactersView root={root} filter={filter} onOpen={setCharacter} />
-          )}
-          {!opening && !viewer && section === 'characters' && character && (
-            <CharacterPreview root={root} character={character} />
-          )}
-          {!opening && !viewer && section === 'clothes' && !garment && (
-            <ClothesView root={root} filter={filter} onOpen={setGarment} />
-          )}
-          {!opening && !viewer && section === 'clothes' && garment && <GarmentPreview root={root} garment={garment} />}
-          {!opening && !viewer && section === 'weapons' && !weapon && (
-            <WeaponsView root={root} filter={filter} onOpen={setWeapon} />
-          )}
-          {!opening && !viewer && section === 'weapons' && weapon && <WeaponPreview root={root} weapon={weapon} />}
-          {!opening && !viewer && section === 'animations' && <AnimationsView root={root} filter={filter} />}
-          {!opening && !viewer && section === 'text' && <TextView root={root} filter={filter} />}
-          {!opening && !viewer && section === 'audio' && <AudioView root={root} filter={filter} />}
-          {!opening && !viewer && section === 'cutscenes' && <CutscenesView root={root} filter={filter} />}
-          {!opening && !viewer && section === 'map' && (
-            <MapView
-              root={root}
-              filter={filter}
-              onFind={(model) => {
-                setFilter(model);
-                void runSearch(model);
-              }}
-              focus={mapFocus}
-            />
-          )}
-          {!opening && !viewer && section === 'interiors' && (
-            <InteriorsView
-              root={root}
-              filter={filter}
-              onShow={(interior) => {
-                setMapFocus({ x: interior.position[0], y: interior.position[1] });
-                setFilter('');
-                setSection('map');
-              }}
-            />
-          )}
-          {!opening && !viewer && !inCatalog && (
+          {!opening && inSection?.item && item(inSection)}
+          {!opening && section === 'explorer' && place.kind !== 'viewer' && (
             <FileList
               entries={visible}
               selected={selected}
-              onSelect={setSelected}
+              onSelect={select}
               onActivate={activate}
               onUp={goUp}
+              empty={empty}
               onMenu={openMenu}
             />
           )}
-          {!opening && !viewer && !inCatalog && selectedEntry && (
+          {!opening && place.kind !== 'viewer' && selectedEntry && (
             <PropertiesPanel
               root={root}
               entry={selectedEntry}
               onOpen={(entry) => {
                 // The pane's Open shows the item itself, a search result included; folders and archives open as lists.
-                if (isViewable(entry)) {
-                  setSelected(entry.path);
-                  setViewer(entry);
-                } else {
-                  activate(entry);
-                }
+                if (isViewable(entry)) view(entry);
+                else activate(entry);
               }}
             />
           )}
         </div>
       ) : (
-        <EmptyState error={error} onOpen={() => void chooseGameFolder()} />
+        <EmptyState error={notice?.tone === 'error' ? notice.text : null} onOpen={() => void chooseGameFolder()} />
       )}
-      <StatusBar
-        shown={visible.length}
-        selected={selectedEntry}
-        notice={notice ?? (listing ? error : null)}
-        index={indexText}
-        folderName={rootCrumb?.name}
-      />
+      <StatusBar shown={shown} notice={listing ? notice : null} onDismiss={() => setNotice(null)} index={indexText} />
       {menu && <ContextMenu menu={menu} onClose={closeMenu} />}
+      {help && <HelpDialog onClose={() => setHelp(false)} />}
     </div>
   );
 }

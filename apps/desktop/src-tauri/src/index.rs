@@ -20,9 +20,12 @@ pub const PROGRESS_EVENT: &str = "index-progress";
 /// Most results a search returns.
 const SEARCH_LIMIT: usize = 5_000;
 
-/// Set while an indexing pass runs: one at a time.
+/// The indexing pass under way: one at a time, stopped between two archives.
 #[derive(Default)]
-pub struct Indexing(Arc<AtomicBool>);
+pub struct Indexing {
+    running: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +51,8 @@ pub struct IndexReport {
     unchanged: usize,
     /// "<archive>: <error>" for each archive that failed.
     failed: Vec<String>,
+    /// The user stopped the pass before the last archive.
+    stopped: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -158,6 +163,7 @@ fn index_all(
     root: &Path,
     database: &Path,
     cache: &Path,
+    stop: &AtomicBool,
     progress: Arc<dyn Fn(IndexProgress) + Send + Sync>,
 ) -> Result<IndexReport> {
     let archives = find_archives(root);
@@ -167,6 +173,10 @@ fn index_all(
         ..IndexReport::default()
     };
     for (number, relative) in archives.iter().enumerate() {
+        if stop.load(Ordering::SeqCst) {
+            report.stopped = true;
+            break;
+        }
         let report_step = |phase, done, total| IndexProgress {
             archive: relative.clone(),
             position: number + 1,
@@ -244,18 +254,25 @@ pub async fn index_game(app: AppHandle, state: State<'_, Indexing>, root: PathBu
     let root = canonical_root(&root)?;
     let database = database(&app, &root)?;
     let cache = cache_dir(&app)?;
-    let running = Arc::clone(&state.0);
+    let (running, stop) = (Arc::clone(&state.running), Arc::clone(&state.stop));
     if running.swap(true, Ordering::SeqCst) {
         return Err("Indexing is already running".into());
     }
+    stop.store(false, Ordering::SeqCst);
     let progress: Arc<dyn Fn(IndexProgress) + Send + Sync> = Arc::new(move |step| {
         let _ = app.emit(PROGRESS_EVENT, step);
     });
-    let result = tauri::async_runtime::spawn_blocking(move || index_all(&root, &database, &cache, progress)).await;
+    let result = tauri::async_runtime::spawn_blocking(move || index_all(&root, &database, &cache, &stop, progress)).await;
     running.store(false, Ordering::SeqCst);
     result
         .map_err(|error| error.to_string())?
         .map_err(|error| format!("{error:#}"))
+}
+
+/// Stops the indexing pass once the archive under way is done (a scan cannot be interrupted).
+#[tauri::command]
+pub fn stop_index(state: State<'_, Indexing>) {
+    state.stop.store(true, Ordering::SeqCst);
 }
 
 /// Named resources of the game folder `root` whose name contains `query`.
@@ -310,13 +327,18 @@ mod tests {
         let progress: Arc<dyn Fn(IndexProgress) + Send + Sync> =
             Arc::new(move |step: IndexProgress| seen.lock().unwrap().push(step.archive));
 
-        let first = index_all(&root, &database, &work.join("cache"), Arc::clone(&progress)).unwrap();
-        let second = index_all(&root, &database, &work.join("cache"), progress).unwrap();
+        let (go, halt) = (AtomicBool::new(false), AtomicBool::new(true));
+        let cache = work.join("cache");
+        let stopped = index_all(&root, &database, &cache, &halt, Arc::clone(&progress)).unwrap();
+        let first = index_all(&root, &database, &cache, &go, Arc::clone(&progress)).unwrap();
+        let second = index_all(&root, &database, &cache, &go, progress).unwrap();
         let found = search(&root, &database, fixtures::OBJECT_NAME).unwrap();
         let status = Index::open(&database).unwrap().status().unwrap();
         std::fs::remove_dir_all(&root).unwrap();
 
+        assert_eq!((stopped.stopped, stopped.indexed), (true, 0));
         assert_eq!((first.archives, first.indexed, first.unchanged), (2, 2, 0));
+        assert!(!first.stopped);
         assert_eq!((second.indexed, second.unchanged), (0, 2));
         assert!(
             steps

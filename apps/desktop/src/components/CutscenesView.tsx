@@ -1,10 +1,11 @@
 import { Clapperboard, Film, Play } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
-import { type CatalogProgress, onCatalogProgress } from '../lib/catalog';
 import { type Cutscene, cutsceneList, cutscenePreview, type SceneMember } from '../lib/cutscenes';
+import { ErrorPanel } from './ErrorPanel';
 import { LoadingPanel } from './LoadingPanel';
 import { ModelView, ModelViewSkeleton } from './ModelView';
+import { useSection } from './useSection';
 
 type Loaded<T> =
   | { state: 'idle' }
@@ -17,26 +18,12 @@ const SHOWN = 600;
 
 /** The story's cutscenes, the cast and props of the one picked, and a cast member playing it in 3D. */
 export function CutscenesView({ root, filter }: { root: string; filter: string }) {
-  const [scenes, setScenes] = useState<Loaded<Cutscene[]>>({ state: 'loading' });
-  const [progress, setProgress] = useState<CatalogProgress | null>(null);
+  const { loaded: scenes, progress, retry } = useSection(root, () => cutsceneList(root));
   const [scene, setScene] = useState<Cutscene | null>(null);
   const [actor, setActor] = useState<SceneMember | null>(null);
   const [glb, setGlb] = useState<Loaded<string>>({ state: 'idle' });
   /** The last performance assembled: it stays on screen while the next one is. */
   const [shown, setShown] = useState<string | null>(null);
-
-  useEffect(() => {
-    let current = true;
-    const stop = onCatalogProgress((step) => current && setProgress(step));
-    cutsceneList(root).then(
-      (value) => current && setScenes({ state: 'ready', value }),
-      (error: unknown) => current && setScenes({ state: 'failed', error: String(error) }),
-    );
-    return () => {
-      current = false;
-      void stop.then((unlisten) => unlisten());
-    };
-  }, [root]);
 
   useEffect(() => {
     if (!scene || !actor) return;
@@ -66,7 +53,7 @@ export function CutscenesView({ root, filter }: { root: string; filter: string }
     );
   }, [scenes, filter]);
 
-  if (scenes.state === 'loading' || scenes.state === 'idle') {
+  if (scenes.state === 'loading') {
     return (
       <LoadingPanel
         icon={Film}
@@ -77,11 +64,7 @@ export function CutscenesView({ root, filter }: { root: string; filter: string }
     );
   }
   if (scenes.state === 'failed') {
-    return (
-      <p className="grid min-w-0 flex-1 place-items-center px-10 text-center text-xs text-destructive">
-        {scenes.error}
-      </p>
-    );
+    return <ErrorPanel title="Cutscenes are not available" error={scenes.error} onRetry={retry} />;
   }
 
   const title = scene && actor ? `${actor.handle} · ${scene.name}` : '';
@@ -106,7 +89,7 @@ export function CutscenesView({ root, filter }: { root: string; filter: string }
                 setActor(null);
               }}
               className={`flex h-6 w-full items-center gap-2 px-3 text-left ${
-                scene?.name === item.name ? 'bg-primary/15 text-foreground' : 'hover:bg-secondary'
+                scene?.name === item.name ? 'row-selected' : 'hover:bg-secondary'
               }`}
             >
               <span className="truncate font-mono">{item.name}</span>
@@ -144,7 +127,7 @@ export function CutscenesView({ root, filter }: { root: string; filter: string }
                   onClick={() => setActor(member)}
                   title={member.kind === 'character' ? 'Play the scene on this character' : 'Not assembled by OpenVI'}
                   className={`flex h-6 w-full items-center gap-2 rounded-sm px-1 text-left disabled:opacity-50 ${
-                    actor?.handle === member.handle ? 'bg-primary/15 text-foreground' : 'hover:bg-secondary'
+                    actor?.handle === member.handle ? 'row-selected' : 'hover:bg-secondary'
                   }`}
                 >
                   <Play className="size-3 shrink-0 text-primary" />

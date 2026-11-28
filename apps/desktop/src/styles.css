@@ -41,9 +41,11 @@ body {
   outline: none;
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-muted) transparent;
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-muted) transparent;
+  }
 }
 
 [data-reduce-motion='true'] *,
@@ -51,6 +53,13 @@ body {
 [data-reduce-motion='true'] *::after {
   animation: none !important;
   transition: none !important;
+}
+
+/* The selected row of a list or a tree: the same everywhere. */
+@utility row-selected {
+  background: color-mix(in srgb, var(--color-primary) 15%, transparent);
+  color: var(--color-foreground);
+  box-shadow: inset 2px 0 0 var(--color-primary);
 }
 
 /* Behind texture previews, so transparent pixels show. */
