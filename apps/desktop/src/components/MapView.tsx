@@ -340,7 +340,7 @@ export function MapView({
                 ['Placed', `${instances.toLocaleString('en-US')} times`],
               ]}
             />
-            <div className="mt-2 flex gap-1">
+            <div className="mt-2 flex flex-wrap gap-1 whitespace-nowrap">
               <button
                 type="button"
                 onClick={() => onFind(model)}

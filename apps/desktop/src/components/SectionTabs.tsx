@@ -62,7 +62,7 @@ export function SectionTabs({ current, onSelect }: { current: Section; onSelect:
     >
       {sectionGroups.map((group, position) => (
         <Fragment key={group[0]?.id}>
-          {position > 0 && <span aria-hidden="true" className="mx-1 mb-2 h-3.5 w-px shrink-0 bg-input" />}
+          {position > 0 && <span aria-hidden="true" className="mx-0.5 mb-2 h-3.5 w-px shrink-0 bg-input" />}
           {group.map(({ id, label, hint }) => {
             const Icon = icons[id];
             const selected = current === id;
@@ -77,7 +77,7 @@ export function SectionTabs({ current, onSelect }: { current: Section; onSelect:
                 tabIndex={selected ? 0 : -1}
                 title={key ? `${hint} (${key})` : hint}
                 onClick={() => onSelect(id)}
-                className={`relative inline-flex h-7 shrink-0 items-center gap-1.5 rounded-t-md px-3 text-xs transition-colors focus-visible:-outline-offset-2 ${
+                className={`relative inline-flex h-7 shrink-0 items-center gap-1.5 rounded-t-md px-2 text-xs transition-colors focus-visible:-outline-offset-2 ${
                   selected ? 'bg-card text-foreground' : 'text-muted-foreground hover:text-foreground'
                 }`}
               >

@@ -336,6 +336,9 @@ fn roads(reads: &[Read]) -> Vec<Segment> {
         .filter(|link| seen.insert((link.from.min(link.to), link.from.max(link.to))))
         .filter_map(|link| {
             let (from, to) = (nodes.get(link.from)?, nodes.get(link.to)?);
+            if !is_finite(from.p) || !is_finite(to.p) {
+                return None;
+            }
             // Boat paths lie on the sea, at 0.3 m.
             let boat = (from.p[2] - 0.3).abs() < 0.05 && (to.p[2] - 0.3).abs() < 0.05;
             Some(Segment {
@@ -378,7 +381,13 @@ fn light_points(reads: &[Read]) -> Vec<LightPoint> {
             }
         }
     }
+    // Some records hold no number: they cannot be drawn, and JSON (the cache) cannot hold them.
+    points.retain(|light| is_finite(light.position));
     points
+}
+
+fn is_finite(point: [f32; 3]) -> bool {
+    point.iter().all(|value| value.is_finite())
 }
 
 /// Reads every map file of `levels.rpf` (in parallel; `progress` counts files).
@@ -416,6 +425,7 @@ fn assemble(reads: &[Read], names: &HashMap<u32, (String, String)>) -> MapIndex 
     let interiors = reads
         .iter()
         .flat_map(|read| &read.instances)
+        .filter(|(position, rotation, _)| is_finite(*position) && rotation.iter().all(|value| value.is_finite()))
         .map(|(position, rotation, archetype)| {
             let found = definitions.get(archetype);
             Interior {
@@ -439,6 +449,7 @@ fn assemble(reads: &[Read], names: &HashMap<u32, (String, String)>) -> MapIndex 
         .map(|file| {
             let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
             for Placed { position, .. } in &file.placed {
+                // `min` and `max` pass over what is not a number.
                 bounds = [
                     bounds[0].min(position[0]),
                     bounds[1].min(position[1]),
@@ -598,7 +609,7 @@ mod tests {
         let reads = [Read {
             offset: 1,
             placed: vec![entity([10.0, 20.0, 0.0], 5), entity([0.0; 3], 6)],
-            model_lights: vec![(5, vec![([1.0, 0.0, 3.0], 0xAABBCC)])],
+            model_lights: vec![(5, vec![([1.0, 0.0, 3.0], 0xAABBCC), ([f32::NAN, 0.0, 0.0], 1)])],
             entity_lights: vec![(1, vec![([0.0, 0.0, 1.0], 0x010203)])],
             ..Read::default()
         }];

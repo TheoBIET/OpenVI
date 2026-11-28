@@ -223,7 +223,9 @@ export function TextureView({ root, entry, actions }: { root: string; entry: Ent
           </span>
         </div>
         <div className="checkerboard relative min-h-0 flex-1 overflow-auto">
-          <div className={`grid min-h-full place-items-center p-4 ${actualSize ? 'w-max min-w-full' : 'h-full'}`}>
+          <div
+            className={`grid place-items-center p-4 ${actualSize ? 'min-h-full w-max min-w-full' : 'absolute inset-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]'}`}
+          >
             <canvas
               ref={canvas}
               className={actualSize ? '' : 'max-h-full max-w-full object-contain'}

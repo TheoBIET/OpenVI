@@ -665,7 +665,7 @@ export function App() {
       <StatusBar
         shown={shown}
         onExport={
-          section === 'explorer' && visible.some((entry) => entry.kind === 'resource')
+          section === 'explorer' && place?.kind !== 'viewer' && visible.some((entry) => entry.kind === 'resource')
             ? () => setExporting(visible)
             : null
         }

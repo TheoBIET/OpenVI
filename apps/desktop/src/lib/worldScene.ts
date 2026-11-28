@@ -161,6 +161,8 @@ export function mountWorld(
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   host.appendChild(renderer.domElement);
   renderer.domElement.tabIndex = 0;
+  // It takes the whole view: a ring around it says nothing.
+  renderer.domElement.style.outline = 'none';
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(70, 1, 0.5, 30000);
