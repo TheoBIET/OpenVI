@@ -7,9 +7,11 @@ import { formatOffset, formatSize, typeLabel } from '../lib/format';
 import type { Entry } from '../lib/fs';
 import { archiveOf } from '../lib/index';
 import { modelPreview } from '../lib/model';
+import { MOVIE_TYPE } from '../lib/movies';
 import { resourceInfo, textPreview, texturePreview } from '../lib/resource';
 import { SavedNote } from './copy';
 import { isViewable, MODEL_TYPES, TEXT_TYPES } from './DocumentView';
+import { MoviePreview } from './MoviePreview';
 import {
   ModelPreview,
   PanelButton,
@@ -47,6 +49,7 @@ export function PropertiesPanel({
   onOpen: (entry: Entry) => void;
 }) {
   const open = entry.kind === 'folder' || entry.kind === 'archive' || isViewable(entry) ? () => onOpen(entry) : null;
+  const movie = entry.typeName === MOVIE_TYPE || (entry.kind === 'file' && /\.(bk2|bik)$/i.test(entry.name));
   return (
     <PreviewPane title={entry.name} subtitle={typeLabel(entry)} onOpen={open}>
       {entry.kind === 'folder' && (
@@ -60,8 +63,9 @@ export function PropertiesPanel({
           <p className="mt-2 text-muted-foreground">Open it to list its resources; the first opening scans it.</p>
         </PreviewSection>
       )}
-      {entry.kind === 'file' && <FilePreview root={root} entry={entry} />}
-      {entry.kind === 'resource' && <ResourcePreview root={root} entry={entry} />}
+      {movie && <MoviePreview key={entry.path} root={root} entry={entry} />}
+      {!movie && entry.kind === 'file' && <FilePreview root={root} entry={entry} />}
+      {!movie && entry.kind === 'resource' && <ResourcePreview root={root} entry={entry} />}
     </PreviewPane>
   );
 }
@@ -83,7 +87,7 @@ function FilePreview({ root, entry }: { root: string; entry: Entry }) {
         {mime && image.state !== 'ready' && image.state !== 'failed' && <Skeleton className="h-40 w-full" />}
         {preview.state === 'ready' && preview.value.kind === 'text' && <TextSnippet text={preview.value.text} />}
         {preview.state === 'ready' && preview.value.kind === 'binary' && (
-          <p className="text-muted-foreground">Binary data: no preview.</p>
+          <p className="text-muted-foreground">Binary data: Open shows its bytes.</p>
         )}
         {image.state === 'ready' && (
           <div className="checkerboard grid place-items-center overflow-hidden rounded-sm border border-border">

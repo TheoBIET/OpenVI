@@ -19,7 +19,11 @@ export type SectionPlace =
   | { kind: 'section'; section: 'characters'; item: Character | null }
   | { kind: 'section'; section: 'clothes'; item: Garment | null }
   | { kind: 'section'; section: 'weapons'; item: Weapon | null }
-  | { kind: 'section'; section: 'animations' | 'cutscenes' | 'audio' | 'text' | 'map' | 'interiors'; item: null };
+  | {
+      kind: 'section';
+      section: 'animations' | 'cutscenes' | 'audio' | 'text' | 'shaders' | 'map' | 'interiors';
+      item: null;
+    };
 
 /** Everywhere Back and Forward can lead. */
 export type Place = ListPlace | SearchPlace | ViewerPlace | SectionPlace;

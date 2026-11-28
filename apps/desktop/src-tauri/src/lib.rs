@@ -3,6 +3,7 @@
 mod animations;
 mod archive;
 mod audio;
+mod bytes;
 mod catalog;
 mod characters;
 mod clothes;
@@ -11,11 +12,15 @@ mod export;
 mod file;
 mod fs;
 mod index;
+mod job;
 mod map;
 mod model;
+mod movies;
+mod names;
 mod progress;
 mod resource;
 mod scans;
+mod shaders;
 mod text;
 mod weapons;
 
@@ -66,6 +71,14 @@ pub fn run() {
             characters::character_preview,
             animations::animation_dictionaries,
             animations::animation_clips,
+            bytes::bytes_size,
+            bytes::bytes_read,
+            bytes::bytes_find,
+            movies::movie_info,
+            movies::save_movie,
+            names::hash_names,
+            shaders::shaders,
+            shaders::shader,
             export::save_resource,
             export::save_texture,
             export::save_model

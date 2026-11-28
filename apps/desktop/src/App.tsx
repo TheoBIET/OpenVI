@@ -18,6 +18,7 @@ import { MapView } from './components/MapView';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { ScanPanel } from './components/ScanPanel';
 import { SectionTabs } from './components/SectionTabs';
+import { ShadersView } from './components/ShadersView';
 import { type Notice, StatusBar } from './components/StatusBar';
 import { TextView } from './components/TextView';
 import { type PathStep, Toolbar } from './components/Toolbar';
@@ -126,8 +127,8 @@ export function App() {
     setNotice({ text: String(error), tone: 'error' });
   }
 
-  /** Lists a folder or an archive; null when it failed or a later navigation superseded it. */
-  async function load(rootPath: string, path: string): Promise<Listing | null> {
+  /** Lists a folder or an archive; null when it failed, undefined when a later navigation superseded it. */
+  async function load(rootPath: string, path: string): Promise<Listing | null | undefined> {
     const ticket = ++latest.current;
     const archive = isArchivePath(path);
     openingRef.current = archive ? path : null;
@@ -137,9 +138,10 @@ export function App() {
       const next = await listPath(rootPath, path);
       // Opening an archive also stores it in the index.
       if (archive) void refreshStatus(rootPath);
-      return ticket === latest.current ? next : null;
+      return ticket === latest.current ? next : undefined;
     } catch (failure) {
-      if (ticket === latest.current) fail(failure);
+      if (ticket !== latest.current) return undefined;
+      fail(failure);
       return null;
     } finally {
       if (ticket === latest.current) {
@@ -218,10 +220,9 @@ export function App() {
 
   async function openGameFolder(path: string) {
     const next = await load(path, path);
-    if (!next) {
-      localStorage.removeItem(lastFolderKey);
-      return;
-    }
+    // Only a folder that cannot be listed is forgotten, not one another navigation overtook.
+    if (next === null) localStorage.removeItem(lastFolderKey);
+    if (!next) return;
     localStorage.setItem(lastFolderKey, next.path);
     lastPlaces.current.clear();
     lastSelected.current.clear();
@@ -530,6 +531,8 @@ export function App() {
         return <AudioView root={root} filter={own} />;
       case 'text':
         return <TextView root={root} filter={own} />;
+      case 'shaders':
+        return <ShadersView root={root} filter={own} />;
       case 'map':
         return <MapView root={root} filter={own} focus={mapFocus} onFind={(model) => void runSearch(model)} />;
       case 'interiors':
@@ -646,7 +649,7 @@ export function App() {
       )}
       <StatusBar shown={shown} notice={listing ? notice : null} onDismiss={() => setNotice(null)} index={indexText} />
       {menu && <ContextMenu menu={menu} onClose={closeMenu} />}
-      {help && <HelpDialog onClose={() => setHelp(false)} />}
+      {help && <HelpDialog root={root} onClose={() => setHelp(false)} />}
     </div>
   );
 }

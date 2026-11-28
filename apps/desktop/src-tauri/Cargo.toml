@@ -29,6 +29,8 @@ serde_json = "1"
 # Canonical paths without the `\\?\` prefix on Windows.
 dunce = "1"
 anyhow = "1"
+# Searches in raw bytes (the hex view).
+memchr = "2"
 openvi-formats = { path = "../../../crates/openvi-formats" }
 openvi-index = { path = "../../../crates/openvi-index" }
 

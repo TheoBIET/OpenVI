@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, ensure};
-use openvi_formats::ScanPhase;
+use openvi_formats::{ScanPhase, movies};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
@@ -54,7 +54,7 @@ fn archive_listing(
     path: &Path,
     cache: &Path,
     database: Option<&Path>,
-    progress: impl Fn(ScanPhase, u64, u64) + Send + Sync + 'static,
+    progress: impl Fn(ScanPhase, u64, u64) + Clone + Send + Sync + 'static,
 ) -> Result<Listing> {
     let Located { path, relative, crumbs } = locate(root, path)?;
     ensure!(
@@ -63,6 +63,7 @@ fn archive_listing(
         path.display()
     );
 
+    let reading = progress.clone();
     let scan = scans::scan_exclusive(&path, &relative, cache, progress)?;
     if let Some(database) = database {
         // The listing does not depend on the index: a failure to record it only shows in the log.
@@ -88,6 +89,22 @@ fn archive_listing(
             location: None,
         })
         .collect();
+    if movies::holds_movies(&relative) {
+        // Stored, not compressed: the scan does not see them.
+        let found = movies::movies(&path, &relative, cache, move |done, total| {
+            reading(ScanPhase::Carving, done, total);
+        })?;
+        entries.extend(found.into_iter().map(|movie| Entry {
+            name: format!("{:#x}", movie.offset),
+            path: PathBuf::from(format!("{}#{:x}", path.display(), movie.offset)),
+            kind: EntryKind::Resource,
+            size: movie.size,
+            items: None,
+            offset: Some(movie.offset),
+            type_name: Some(movies::TYPE_NAME.into()),
+            location: None,
+        }));
+    }
     // By type, named resources by name, then unnamed ones by offset.
     entries.sort_by_cached_key(|entry| {
         let unnamed = entry.name.starts_with("0x");

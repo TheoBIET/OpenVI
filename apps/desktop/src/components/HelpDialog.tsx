@@ -1,9 +1,11 @@
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
+import { hashNames } from '../lib/bytes';
 import { formatHash, joaat, parseHash } from '../lib/hash';
 import { sectionKey, sections } from '../lib/sections';
 import { CopyButton } from './copy';
+import { useSettled } from './preview';
 
 const keys: [string, string][] = [
   ['Ctrl+F or /', 'Go to the filter box'],
@@ -33,7 +35,7 @@ const words: [string, string][] = [
 ];
 
 /** Keyboard shortcuts, the sections, the words used, and a name hash calculator. */
-export function HelpDialog({ onClose }: { onClose: () => void }) {
+export function HelpDialog({ root, onClose }: { root: string | null; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState('');
   useEffect(() => {
@@ -41,6 +43,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
   }, []);
   const typed = name.trim();
   const asHash = parseHash(typed);
+  const names = useSettled(String(asHash), root && asHash !== null ? () => hashNames(root, asHash) : null, 300);
 
   return (
     <dialog
@@ -129,6 +132,13 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
                 </div>
               ))}
             </dl>
+          )}
+          {names.state === 'ready' && (
+            <p className="mt-2 font-mono text-muted-foreground select-text">
+              {names.value.length === 0
+                ? 'No name known for it in this install.'
+                : names.value.map((item) => `${item.name} (${item.source})`).join(', ')}
+            </p>
           )}
         </section>
       </div>

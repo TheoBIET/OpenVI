@@ -2733,6 +2733,7 @@ version = "0.24.0"
 dependencies = [
  "anyhow",
  "dunce",
+ "memchr",
  "openvi-formats",
  "openvi-index",
  "serde",

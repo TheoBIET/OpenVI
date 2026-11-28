@@ -36,6 +36,12 @@ export const sectionGroups: { id: Section; label: string; hint: string; filter: 
     },
     { id: 'audio', label: 'Audio', hint: 'Sound banks, played and saved', filter: 'Filter banks by id or name' },
     { id: 'text', label: 'Text', hint: "The game's English strings", filter: 'Search the text or a label hash' },
+    {
+      id: 'shaders',
+      label: 'Shaders',
+      hint: 'Material shaders: textures, constants, passes',
+      filter: 'Filter effects by name or hash',
+    },
   ],
   [
     {

@@ -1,4 +1,5 @@
 import {
+  Blend,
   Car,
   Clapperboard,
   Crosshair,
@@ -27,6 +28,7 @@ const icons: Record<Section, LucideIcon> = {
   cutscenes: Film,
   audio: Music,
   text: Languages,
+  shaders: Blend,
   map: MapIcon,
   interiors: DoorOpen,
 };

@@ -16,6 +16,9 @@ pub mod fixtures;
 pub mod index_cache;
 pub mod map;
 pub mod model;
+pub mod movies;
+pub mod names;
+pub mod shaders;
 pub mod text;
 pub mod weapons;
 

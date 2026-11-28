@@ -213,6 +213,12 @@ fn index_all(
             Err(error) => report.failed.push(format!("{relative}: {error:#}")),
         }
     }
+    // The archives just read may name more hashes; names are a help, not a reason to fail.
+    if let Some(work) = cache.parent().filter(|_| !report.stopped)
+        && let Err(error) = openvi_formats::names::ensure(root, work)
+    {
+        eprintln!("{error:#}");
+    }
     Ok(report)
 }
 
