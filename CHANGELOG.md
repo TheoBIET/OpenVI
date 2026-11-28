@@ -2,6 +2,17 @@
 
 Each version is a git tag (`vX.Y.Z`); while OpenVI is 0.x, a feature bumps the minor version and a fix the patch.
 
+## 0.25.0 (2026-11-28)
+
+- Hex view: any file, or any resource once inflated, opens as bytes (Open, or the Hex button of a document or a model):
+  go to an offset, find text or bytes, see the value under the cursor as numbers, and the names known for a hash.
+- `movies.rpf` lists its Bink videos (stored, so the scan did not see them): resolution, length, frame rate, sound; a
+  video can be saved as it is. Loose `.bk2` files show the same.
+- Shaders section: every effect of `shaders.rpf` with the textures and constants a material gives it, its techniques and
+  passes, its programs and what they declare. The compiled code is not disassembled.
+- Names of hashes, read from the plain text of the install itself when it is indexed; the Help window looks a hash up.
+- The game folder of the last session is no longer forgotten when the window reloads while it opens.
+
 ## 0.24.0 (2026-11-28)
 
 - One history for the whole app: Back and Forward go through folders, archives, search results, documents, sections and
