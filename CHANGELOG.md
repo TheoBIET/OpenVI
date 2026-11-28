@@ -2,6 +2,20 @@
 
 Each version is a git tag (`vX.Y.Z`); while OpenVI is 0.x, a feature bumps the minor version and a fix the patch.
 
+## 0.24.0 (2026-11-28)
+
+- One history for the whole app: Back and Forward go through folders, archives, search results, documents, sections and
+  their items; the path bar, Up, Alt+arrows and the mouse's side buttons follow it.
+- Sections stay as they were left: selection, scroll and filter (each section has its own filter).
+- Tabs grouped by family, with what each section holds on hover; Ctrl+1 to Ctrl+0 open them.
+- Keyboard: Ctrl+F or / for the filter, Esc, Ctrl+O, Home, End, Page Up, Page Down, letters to jump to a name, arrows in
+  the folder tree and the tabs; lists, tree, tabs and messages are described to assistive technology.
+- Help (F1): shortcuts, sections, the words used, and a name hash (joaat) calculator.
+- The explorer's columns sort; "Search all" is a button beside the filter; empty lists say why.
+- A section that cannot load says what it most likely needs, shows the message to copy, and can be tried again.
+- Indexing can be stopped between two archives, and lists every archive that failed.
+- One look for selected rows, flat panels over the world view, no text under 12 px.
+
 ## 0.23.0 (2026-11-28)
 
 - Values in the preview pane (hash, offset, archive, handling…) can be selected, and copied with a button beside them.
