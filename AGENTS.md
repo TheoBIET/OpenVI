@@ -8,7 +8,9 @@ Tauri 2 app, Rust backend, React 19 + Tailwind 4 UI, pnpm + turbo monorepo.
 - `apps/desktop/src/`: React UI. Explorer components in `components/`, Tauri calls and formatting in `lib/`.
 - `apps/desktop/src-tauri/src/`: Rust backend, one module per concern (`fs.rs`: folder listings).
 - `docs/HANDOFF.md`: current state and the next task. Read it first when you pick up the work.
-- `docs/PRODUCT.md`: what OpenVI is for, goals, non-goals, visual identity. Read it before proposing a feature.
+- `docs/PLAN.md`: what is left to build, ticked as it ships.
+- `PRODUCT.md`: users, purpose, positioning, constraints, principles. Read it before proposing a feature.
+- `DESIGN.md`: the visual system (tokens, type, components, rules). Read it before touching the UI.
 - `docs/ARCHITECTURE.md`: decisions and data flow. Read it before adding a module or a dependency.
 - `docs/LEGAL.md`: clean-room rules. Read it before touching anything that reads game files.
 - Commands: root `package.json` scripts; Rust: `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`.
@@ -23,6 +25,6 @@ Tauri 2 app, Rust backend, React 19 + Tailwind 4 UI, pnpm + turbo monorepo.
   viewers (properties panel, document view, 3D view).
 - **One door to the formats.** All game-format decoding goes through the backend's formats adapter, the only caller
   of `sixng-core`.
-- **Visual identity** follows `docs/PRODUCT.md`; colours come from the tokens in `packages/theme/theme.css`.
+- **Visual identity** follows `DESIGN.md`; colours come from the tokens in `packages/theme/theme.css`.
 - English for code, comments, docs and commits. Commits follow the `gitmoji` skill.
 - Done means `pnpm format:check`, `pnpm lint`, `pnpm check-types`, clippy and `cargo test` all pass.

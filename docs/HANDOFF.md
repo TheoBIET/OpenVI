@@ -167,7 +167,7 @@ carver cannot see, folders counted in the header, or the missing parts above.
 
 - Talk to him in French, briefly. He is a fullstack developer, not a game or shader developer: explain format
   concepts with web analogies.
-- He judges the UI by eye: keep it a dense desktop explorer (see [PRODUCT.md](PRODUCT.md#visual-identity)).
+- He judges the UI by eye: keep it a dense desktop explorer (see [DESIGN.md](../DESIGN.md)).
 - Commits follow the `gitmoji` skill. In this repository he allows `Co-Authored-By` trailers, unlike the skill's
   default.
 - Commit after each working step, and version as you go: `pnpm bump <x.y.z>` (sets every package version and fails
