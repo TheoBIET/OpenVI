@@ -2,6 +2,13 @@
 
 Each version is a git tag (`vX.Y.Z`); while OpenVI is 0.x, a feature bumps the minor version and a fix the patch.
 
+## 0.23.0 (2026-11-28)
+
+- Values in the preview pane (hash, offset, archive, handling…) can be selected, and copied with a button beside them.
+- Exports say where they went, with buttons to copy the path and to show it in the file manager.
+- Right click on an entry of the list or the tree (or the menu key): open, copy its name, name hash, offset or path,
+  search its name everywhere, show it in the file manager.
+
 ## 0.22.0 (2026-11-25)
 
 - World view, in the spirit of CodeWalker: "Fly here" on the map (or on an entity) flies through the city in 3D.
