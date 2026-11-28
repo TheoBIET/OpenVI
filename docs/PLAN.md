@@ -16,9 +16,10 @@ files, decryption, Bink playback, a command line tool.
 
 ## 2. Viewers (RageForge)
 
-- [ ] Hex viewer
-- [ ] Bink 2 headers
-- [ ] Shaders: list, then disassembly
+- [x] Hex viewer
+- [x] Bink 2 headers
+- [x] Shaders: effects, techniques, programs and what they declare
+- [ ] Shaders: disassembly
 - [ ] Categories beside archives
 - [x] Context menu
 
@@ -41,7 +42,7 @@ files, decryption, Bink playback, a command line tool.
 - [ ] Audio names
 - [ ] Vehicle comparison and batch export
 - [ ] Texture channels and mips
-- [ ] Names by hash
+- [x] Names by hash
 
 ## 5. Exports
 
