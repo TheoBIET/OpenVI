@@ -108,9 +108,17 @@ pub async fn map_cell_preview(app: AppHandle, root: PathBuf, column: i32, row: i
     blocking(move || {
         let _one = CELLS.lock().unwrap_or_else(|poison| poison.into_inner());
         let counting = reporter.clone();
-        map_cell(&root, &work, column, row, size.clamp(32.0, 512.0), 400, move |done, total| {
-            counting.count(format!("Exporting the models of cell {column}, {row}"), done, total);
-        })
+        map_cell(
+            &root,
+            &work,
+            column,
+            row,
+            size.clamp(32.0, 512.0),
+            400,
+            move |done, total| {
+                counting.count(format!("Exporting the models of cell {column}, {row}"), done, total);
+            },
+        )
     })
     .await
 }

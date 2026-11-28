@@ -262,7 +262,8 @@ pub async fn index_game(app: AppHandle, state: State<'_, Indexing>, root: PathBu
     let progress: Arc<dyn Fn(IndexProgress) + Send + Sync> = Arc::new(move |step| {
         let _ = app.emit(PROGRESS_EVENT, step);
     });
-    let result = tauri::async_runtime::spawn_blocking(move || index_all(&root, &database, &cache, &stop, progress)).await;
+    let result =
+        tauri::async_runtime::spawn_blocking(move || index_all(&root, &database, &cache, &stop, progress)).await;
     running.store(false, Ordering::SeqCst);
     result
         .map_err(|error| error.to_string())?
