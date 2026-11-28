@@ -8,9 +8,9 @@ import type { Entry } from '../lib/fs';
 import { archiveOf } from '../lib/index';
 import { modelPreview } from '../lib/model';
 import { MOVIE_TYPE } from '../lib/movies';
-import { resourceInfo, textPreview, texturePreview } from '../lib/resource';
+import { metadataPreview, resourceInfo, textPreview, texturePreview } from '../lib/resource';
 import { SavedNote } from './copy';
-import { isViewable, MODEL_TYPES, TEXT_TYPES } from './DocumentView';
+import { isViewable, METADATA_TYPES, MODEL_TYPES, TEXT_TYPES } from './DocumentView';
 import { MoviePreview } from './MoviePreview';
 import {
   ModelPreview,
@@ -103,7 +103,9 @@ function ResourcePreview({ root, entry }: { root: string; entry: Entry }) {
   const type = entry.typeName ?? '';
   // Loading inflates the whole resource (models run to tens of MB): useSettled waits for the selection to settle.
   const details = useSettled(entry.path, () => resourceInfo(root, entry.path), 150);
-  const text = useSettled(entry.path, TEXT_TYPES.has(type) ? () => textPreview(root, entry.path) : null);
+  const readable = TEXT_TYPES.has(type) || METADATA_TYPES.has(type);
+  const readText = () => (TEXT_TYPES.has(type) ? textPreview(root, entry.path) : metadataPreview(root, entry.path));
+  const text = useSettled(entry.path, readable ? readText : null);
   const model = useSettled(entry.path, MODEL_TYPES.has(type) ? () => modelPreview(root, entry.path) : null, 400);
   const png = useSettled(entry.path, type === 'PNG Image' ? () => resourceImage(root, entry.path) : null);
   useObjectUrl(png.state === 'ready' ? png.value : null);
@@ -151,7 +153,7 @@ function ResourcePreview({ root, entry }: { root: string; entry: Entry }) {
           )}
         </PreviewSection>
       )}
-      {TEXT_TYPES.has(type) && (
+      {readable && (
         <PreviewSection>
           {text.state === 'ready' && <TextSnippet text={text.value.text} />}
           {text.state === 'failed' && <p className="text-destructive">{text.error}</p>}
@@ -180,7 +182,7 @@ function ResourcePreview({ root, entry }: { root: string; entry: Entry }) {
           />
           {shown && (
             <PanelButton
-              label="Save PNG…"
+              label="Save texture…"
               onClick={() => run(() => saveTexture(root, entry.path, shown.index, shown.name))}
             />
           )}

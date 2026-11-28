@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use openvi_formats::{resource_bytes, texture_png};
+use openvi_formats::export::{copy_tree, save_texture as save_texture_as};
+use openvi_formats::resource_bytes;
 use tauri::AppHandle;
 
 use crate::fs::{Located, is_archive, locate};
@@ -33,28 +34,7 @@ fn write_resource(root: &Path, cache: &Path, resource: &str, dest: &Path) -> Res
 
 fn write_texture(root: &Path, cache: &Path, resource: &str, texture: usize, dest: &Path) -> Result<()> {
     let (archive, relative, offset) = resolve(root, resource)?;
-    // Full size: the largest mip.
-    std::fs::write(
-        dest,
-        texture_png(&archive, &relative, cache, offset, texture, u32::MAX)?,
-    )?;
-    Ok(())
-}
-
-fn copy_tree(from: &Path, to: &Path) -> Result<usize> {
-    std::fs::create_dir_all(to)?;
-    let mut files = 0;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            files += copy_tree(&entry.path(), &target)?;
-        } else {
-            std::fs::copy(entry.path(), target)?;
-            files += 1;
-        }
-    }
-    Ok(files)
+    save_texture_as(&archive, &relative, cache, offset, texture, dest)
 }
 
 /// Copies the folder of the GLB `glb` (which must be an export inside `work`) into `dest`, as `<dest>/<folder>`.
@@ -89,7 +69,7 @@ pub async fn save_resource(app: AppHandle, root: PathBuf, path: String, dest: Pa
     blocking(move || write_resource(&root, &cache, &path, &dest)).await
 }
 
-/// Writes texture `texture` of the resource at `path` to `dest` as a full-size PNG.
+/// Writes texture `texture` of the resource at `path` to `dest`: a full-size PNG, or a DDS with its mips.
 #[tauri::command]
 pub async fn save_texture(
     app: AppHandle,

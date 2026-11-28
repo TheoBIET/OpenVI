@@ -12,7 +12,11 @@ export type MenuAt = { x: number; y: number; items: MenuItem[] };
 /** What a right click on an entry of the list or the tree offers. */
 export function entryMenu(
   entry: Entry,
-  { open, search }: { open: (() => void) | null; search: (query: string) => void },
+  {
+    open,
+    search,
+    exportAll,
+  }: { open: (() => void) | null; search: (query: string) => void; exportAll: (() => void) | null },
 ): MenuItem[] {
   // An unnamed resource goes by its offset: it has no name to hash or search.
   const named = !(entry.kind === 'resource' && entry.name.startsWith('0x'));
@@ -31,6 +35,7 @@ export function entryMenu(
   if (entry.kind === 'resource' && named) {
     items.push({ label: 'Search this name everywhere', run: () => search(entry.name) });
   }
+  if (exportAll) items.push({ label: 'Export the resources listed…', run: exportAll });
   items.push({
     label: entry.kind === 'resource' ? 'Show the archive in the file manager' : 'Show in the file manager',
     run: () => void reveal(entry.kind === 'resource' ? archiveOf(entry.path) : entry.path),

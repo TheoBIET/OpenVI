@@ -11,6 +11,7 @@ pub mod catalog;
 pub mod characters;
 pub mod clothes;
 pub mod cutscenes;
+pub mod export;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 pub mod index_cache;
@@ -30,7 +31,7 @@ use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
 use serde::Serialize;
 use sixng_core::resource::Resource;
-use sixng_core::{classify, export, rpf9, scan, texture};
+use sixng_core::{classify, rpf9, scan, texture};
 
 /// The plain part of an RPF9 header.
 #[derive(Debug, Clone, Serialize)]
@@ -130,6 +131,7 @@ impl ArchiveEntry {
             Some("ft") => "Fragment",
             Some("dd") => "Drawable Dictionary",
             Some("td" | "txd") => "Texture Dictionary",
+            _ if self.kind == ResourceKind::Resource && self.sub_type == "7a" => "Metadata",
             _ => self.kind.label(),
         }
     }
@@ -194,7 +196,7 @@ pub fn scan_archive(
     )?;
     if !index.names_done {
         let naming = Arc::clone(&progress);
-        export::recover_names(
+        sixng_core::export::recover_names(
             path,
             &mut index,
             Arc::new(move |_, done, total| naming(ScanPhase::Naming, done, total)),
@@ -267,6 +269,8 @@ pub struct TextureInfo {
     pub width: u32,
     pub height: u32,
     pub mips: u32,
+    /// How many of them, from the largest, can be read on their own.
+    pub readable_mips: u32,
     /// DXGI format name, such as `BC7_UNORM`.
     pub format: String,
 }
@@ -310,6 +314,7 @@ pub fn resource_details(path: &Path, archive_id: &str, cache_dir: &Path, offset:
             .enumerate()
             .map(|(index, info)| TextureInfo {
                 index,
+                readable_mips: texture::exportable_mips(&info),
                 name: info.name,
                 width: info.width,
                 height: info.height,
@@ -380,7 +385,7 @@ pub fn resource_png(path: &Path, archive_id: &str, cache_dir: &Path, offset: u64
 }
 
 /// Texture `index` of the resource at `offset`, decoded to PNG. Uses the largest mip that fits in `max_size` pixels
-/// a side, when the texture has one; otherwise the full-size image.
+/// a side, when the texture has one, otherwise the full-size image; or the `mip` asked for.
 pub fn texture_png(
     path: &Path,
     archive_id: &str,
@@ -388,6 +393,7 @@ pub fn texture_png(
     offset: u64,
     index: usize,
     max_size: u32,
+    mip: Option<u32>,
 ) -> Result<Vec<u8>> {
     let entry = cached_entry(archive_id, cache_dir, offset)?;
     let resource = Resource::load(path, &entry)?;
@@ -396,10 +402,23 @@ pub fn texture_png(
         .nth(index)
         .with_context(|| format!("no texture {index} in the resource at {offset:#x}"))?;
 
-    let mut mip = 0;
-    while info.width.max(info.height) >> mip > max_size && mip + 1 < texture::exportable_mips(&info) {
-        mip += 1;
-    }
+    let readable = texture::exportable_mips(&info);
+    let mip = match mip {
+        Some(mip) => {
+            anyhow::ensure!(
+                mip < readable,
+                "mip {mip} cannot be read: the smallest share a packed tail"
+            );
+            mip
+        }
+        None => {
+            let mut mip = 0;
+            while info.width.max(info.height) >> mip > max_size && mip + 1 < readable {
+                mip += 1;
+            }
+            mip
+        }
+    };
     let (format, data, width, height) = if mip == 0 {
         // One-row textures (tint palettes) are stored linear.
         let (format, data) = texture::mip0_linear(&resource, &info, info.height == 1)?;
@@ -544,6 +563,7 @@ mod tests {
             dictionary.textures,
             [TextureInfo {
                 index: 0,
+                readable_mips: 1,
                 name: fixtures::TEXTURE_NAME.into(),
                 width: size,
                 height: size,
@@ -558,8 +578,8 @@ mod tests {
     #[test]
     fn decodes_a_texture_to_png() {
         let (dir, archive, offsets) = scanned("texture");
-        let png = texture_png(&archive, "common.rpf", &dir.join("cache"), offsets[4], 0, 1024);
-        let absent = texture_png(&archive, "common.rpf", &dir.join("cache"), offsets[4], 1, 1024);
+        let png = texture_png(&archive, "common.rpf", &dir.join("cache"), offsets[4], 0, 1024, None);
+        let absent = texture_png(&archive, "common.rpf", &dir.join("cache"), offsets[4], 1, 1024, None);
         std::fs::remove_dir_all(&dir).unwrap();
 
         let image = image::load_from_memory(&png.unwrap()).unwrap().to_rgba8();

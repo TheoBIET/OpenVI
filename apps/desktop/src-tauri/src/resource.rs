@@ -36,9 +36,9 @@ fn details(root: &Path, cache: &Path, resource: &str) -> Result<ResourceDetails>
     resource_details(&archive, &relative, cache, offset)
 }
 
-fn preview(root: &Path, cache: &Path, resource: &str, texture: usize) -> Result<Vec<u8>> {
+fn preview(root: &Path, cache: &Path, resource: &str, texture: usize, mip: Option<u32>) -> Result<Vec<u8>> {
     let (archive, relative, offset) = resolve(root, resource)?;
-    texture_png(&archive, &relative, cache, offset, texture, PREVIEW_SIZE)
+    texture_png(&archive, &relative, cache, offset, texture, PREVIEW_SIZE, mip)
 }
 
 fn text(root: &Path, cache: &Path, resource: &str) -> Result<TextPreview> {
@@ -61,11 +61,17 @@ pub async fn resource_info(app: AppHandle, root: PathBuf, path: String) -> Resul
         .map_err(|error| format!("{error:#}"))
 }
 
-/// Texture `texture` of the resource at `path`, as PNG bytes.
+/// Texture `texture` of the resource at `path`, as PNG bytes: one of its mips, or the one that fits a preview.
 #[tauri::command]
-pub async fn texture_preview(app: AppHandle, root: PathBuf, path: String, texture: usize) -> Result<Response, String> {
+pub async fn texture_preview(
+    app: AppHandle,
+    root: PathBuf,
+    path: String,
+    texture: usize,
+    mip: Option<u32>,
+) -> Result<Response, String> {
     let cache = index::cache_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || preview(&root, &cache, &path, texture))
+    tauri::async_runtime::spawn_blocking(move || preview(&root, &cache, &path, texture, mip))
         .await
         .map_err(|error| error.to_string())?
         .map(Response::new)
@@ -121,7 +127,7 @@ mod tests {
         let (root, cache, offsets) = game_folder("details");
         let path = resource_path(&root, offsets[4]);
         let info = details(&root, &cache, &path);
-        let png = preview(&root, &cache, &path, 0);
+        let png = preview(&root, &cache, &path, 0, None);
         std::fs::remove_dir_all(&root).unwrap();
 
         let info = info.unwrap();

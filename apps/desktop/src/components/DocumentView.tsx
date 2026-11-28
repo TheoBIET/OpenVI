@@ -5,17 +5,19 @@ import { fileImage, filePreview, resourceImage } from '../lib/document';
 import type { Entry } from '../lib/fs';
 import { modelPreview } from '../lib/model';
 import { canPrettify, languageOf, prettify } from '../lib/prettify';
-import { textPreview } from '../lib/resource';
+import { metadataPreview, objectPreview, textPreview } from '../lib/resource';
 import { CodeView } from './CodeView';
 import { ErrorPanel } from './ErrorPanel';
 import { HexView } from './HexView';
 import { ModelView } from './ModelView';
 import { CodeSkeleton } from './skeleton';
+import { TextureView } from './TextureView';
 
 type Content =
   | { type: 'text'; text: string; truncated: boolean }
   | { type: 'image'; url: string }
-  | { type: 'model'; path: string }
+  | { type: 'model'; path: string; note: string | null }
+  | { type: 'textures' }
   | { type: 'bytes' };
 
 type Loaded = { state: 'loading' } | { state: 'ready'; content: Content } | { state: 'failed'; error: string };
@@ -23,6 +25,10 @@ type Loaded = { state: 'loading' } | { state: 'ready'; content: Content } | { st
 /** Resource types the document view shows as text, and as 3D models. */
 export const TEXT_TYPES: ReadonlySet<string> = new Set(['XML Document', 'Text']);
 export const MODEL_TYPES: ReadonlySet<string> = new Set(['Drawable', 'Fragment', 'Drawable Dictionary']);
+
+/** Self-describing metadata, shown as JSON or XML; texture dictionaries; objects that may be a collision. */
+export const METADATA_TYPES: ReadonlySet<string> = new Set(['Metadata', 'PSO Metadata', 'Binary XML']);
+const OBJECT_TYPE = 'RAGE Object';
 
 /** Whether {@link DocumentView} can open `entry`. */
 export function isViewable(entry: Entry): boolean {
@@ -32,8 +38,15 @@ export function isViewable(entry: Entry): boolean {
 async function load(root: string, entry: Entry): Promise<Content> {
   if (entry.kind === 'resource') {
     if (entry.typeName === 'PNG Image') return { type: 'image', url: await resourceImage(root, entry.path) };
-    if (MODEL_TYPES.has(entry.typeName ?? '')) return { type: 'model', path: await modelPreview(root, entry.path) };
-    if (!TEXT_TYPES.has(entry.typeName ?? '')) return { type: 'bytes' };
+    const type = entry.typeName ?? '';
+    if (MODEL_TYPES.has(type)) return { type: 'model', path: await modelPreview(root, entry.path), note: null };
+    if (type === 'Texture Dictionary') return { type: 'textures' };
+    if (METADATA_TYPES.has(type)) return { type: 'text', ...(await metadataPreview(root, entry.path)) };
+    if (type === OBJECT_TYPE) {
+      const object = await objectPreview(root, entry.path);
+      return object ? { type: 'model', path: object.glb, note: object.kind } : { type: 'bytes' };
+    }
+    if (!TEXT_TYPES.has(type)) return { type: 'bytes' };
     const preview = await textPreview(root, entry.path);
     return { type: 'text', ...preview };
   }
@@ -87,7 +100,11 @@ export function DocumentView({ root, entry }: { root: string; entry: Entry }) {
 
   const hexButton = <ViewButton icon={Binary} label="Hex" active={raw} onClick={() => setRaw(!raw)} />;
   if (loaded.state === 'ready' && loaded.content.type === 'model' && !raw) {
-    return <ModelView path={loaded.content.path} title={entry.name} actions={hexButton} />;
+    const { path, note } = loaded.content;
+    return <ModelView path={path} title={note ? `${entry.name} · ${note}` : entry.name} actions={hexButton} />;
+  }
+  if (loaded.state === 'ready' && loaded.content.type === 'textures' && !raw) {
+    return <TextureView root={root} entry={entry} actions={hexButton} />;
   }
   const bytes = raw || (loaded.state === 'ready' && loaded.content.type === 'bytes');
 

@@ -3,6 +3,7 @@
 mod animations;
 mod archive;
 mod audio;
+mod batch;
 mod bytes;
 mod catalog;
 mod characters;
@@ -32,6 +33,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(index::Indexing::default())
+        .manage(batch::Batch::default())
         .invoke_handler(tauri::generate_handler![
             fs::list_dir,
             archive::open_archive,
@@ -71,6 +73,11 @@ pub fn run() {
             characters::character_preview,
             animations::animation_dictionaries,
             animations::animation_clips,
+            batch::export_batch,
+            batch::stop_batch,
+            batch::save_textures,
+            batch::metadata_preview,
+            batch::object_preview,
             bytes::bytes_size,
             bytes::bytes_read,
             bytes::bytes_find,

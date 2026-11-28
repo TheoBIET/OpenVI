@@ -10,6 +10,7 @@ import { ContextMenu } from './components/ContextMenu';
 import { CutscenesView } from './components/CutscenesView';
 import { DocumentView, isViewable } from './components/DocumentView';
 import { EmptyState } from './components/EmptyState';
+import { ExportDialog } from './components/ExportDialog';
 import { FileList } from './components/FileList';
 import { FolderTree } from './components/FolderTree';
 import { HelpDialog } from './components/HelpDialog';
@@ -108,6 +109,8 @@ export function App() {
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const [help, setHelp] = useState(false);
+  /** Entries a batch export was asked for. */
+  const [exporting, setExporting] = useState<Entry[] | null>(null);
   const filterBox = useRef<HTMLInputElement>(null);
   /** Only the latest navigation may show its listing: an archive scan can finish after the user moved on. */
   const latest = useRef(0);
@@ -337,6 +340,7 @@ export function App() {
     const items = entryMenu(entry, {
       open: opens || isViewable(entry) ? () => activate(entry) : null,
       search: (query) => void runSearch(query),
+      exportAll: entry.kind === 'resource' ? () => setExporting(visible) : null,
     });
     setMenu({ x, y, items });
   }
@@ -647,8 +651,19 @@ export function App() {
       ) : (
         <EmptyState error={notice?.tone === 'error' ? notice.text : null} onOpen={() => void chooseGameFolder()} />
       )}
-      <StatusBar shown={shown} notice={listing ? notice : null} onDismiss={() => setNotice(null)} index={indexText} />
+      <StatusBar
+        shown={shown}
+        onExport={
+          section === 'explorer' && visible.some((entry) => entry.kind === 'resource')
+            ? () => setExporting(visible)
+            : null
+        }
+        notice={listing ? notice : null}
+        onDismiss={() => setNotice(null)}
+        index={indexText}
+      />
       {menu && <ContextMenu menu={menu} onClose={closeMenu} />}
+      {exporting && root && <ExportDialog root={root} entries={exporting} onClose={() => setExporting(null)} />}
       {help && <HelpDialog root={root} onClose={() => setHelp(false)} />}
     </div>
   );
