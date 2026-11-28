@@ -2,6 +2,7 @@ import type { Vehicle } from './catalog';
 import type { Character } from './characters';
 import type { Garment } from './clothes';
 import type { Entry } from './fs';
+import type { Interior } from './map';
 import type { Weapon } from './weapons';
 
 /** A folder or an archive listed in the explorer. */
@@ -21,9 +22,10 @@ export type SectionPlace =
   | { kind: 'section'; section: 'weapons'; item: Weapon | null }
   | {
       kind: 'section';
-      section: 'animations' | 'cutscenes' | 'audio' | 'text' | 'shaders' | 'map' | 'interiors';
+      section: 'animations' | 'cutscenes' | 'audio' | 'text' | 'shaders' | 'mining' | 'map';
       item: null;
-    };
+    }
+  | { kind: 'section'; section: 'interiors'; item: Interior | null };
 
 /** Everywhere Back and Forward can lead. */
 export type Place = ListPlace | SearchPlace | ViewerPlace | SectionPlace;

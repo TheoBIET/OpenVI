@@ -52,6 +52,14 @@ export const sectionGroups: { id: Section; label: string; hint: string; filter: 
     },
     { id: 'interiors', label: 'Interiors', hint: 'Insides of buildings', filter: 'Filter interiors' },
   ],
+  [
+    {
+      id: 'mining',
+      label: 'Mining',
+      hint: 'What archives hold, what nothing places, what an update changed',
+      filter: 'Filter by name or archive',
+    },
+  ],
 ];
 
 export const sections = sectionGroups.flat();

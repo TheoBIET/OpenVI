@@ -22,6 +22,16 @@ const keys: [string, string][] = [
   ['F1 or ?', 'This window'],
 ];
 
+const searches: [string, string][] = [
+  ['bench', 'Any part of a name'],
+  ['type:drawable', 'A type; texture_dictionary for two words'],
+  ['in:levels', 'An archive'],
+  ['size:>1mb', 'Bytes once inflated: >1mb, <4kb, 1kb..2kb'],
+  ['offset:0x1f0000', 'A place in an archive'],
+  ['is:unnamed', 'Resources whose data does not say their name'],
+  ['/^prop_.*_01$/', 'A regular expression'],
+];
+
 const words: [string, string][] = [
   [
     'RPF',
@@ -83,6 +93,17 @@ export function HelpDialog({ root, onClose }: { root: string | null; onClose: ()
                 <dt className="font-mono text-muted-foreground">{sectionKey(index) ?? ''}</dt>
                 <dd>{section.label}</dd>
                 <dd className="text-muted-foreground">{section.hint}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+        <section className="col-span-2">
+          <h3 className="mb-1.5 font-title text-accent-solid">Search</h3>
+          <dl className="grid grid-cols-[9.5rem_1fr] gap-x-3 gap-y-1">
+            {searches.map(([query, meaning]) => (
+              <div key={query} className="contents">
+                <dt className="font-mono text-muted-foreground select-text">{query}</dt>
+                <dd>{meaning}</dd>
               </div>
             ))}
           </dl>

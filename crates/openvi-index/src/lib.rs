@@ -4,11 +4,18 @@
 //! index keeps the result so searches across the whole game answer at once. Names are searched with FTS5's trigram
 //! tokenizer: any part of a name matches, not only whole words.
 
+mod compare;
+mod query;
+
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+pub use compare::{ArchiveChange, Change, Changed, Comparison};
 use openvi_formats::ArchiveScan;
-use rusqlite::{Connection, OptionalExtension, params};
+pub use query::Query;
+use rusqlite::functions::FunctionFlags;
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::Serialize;
 
 /// Bumped when the schema changes; an index with another version is rebuilt (it is only a cache of scans).
@@ -44,7 +51,8 @@ pub struct Hit {
     /// Bytes once inflated.
     pub size: u64,
     pub type_name: String,
-    pub name: String,
+    /// None for a resource whose data does not say its name.
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -62,6 +70,35 @@ pub struct Status {
     pub archives: u64,
     pub resources: u64,
     pub named: u64,
+}
+
+/// One type of an archive: how many resources it holds, and their bytes once inflated.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TypeStats {
+    pub type_name: String,
+    pub count: u64,
+    pub named: u64,
+    pub size: u64,
+}
+
+/// An archive, as the statistics show it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveStats {
+    pub archive: String,
+    /// Bytes on disk.
+    pub size: u64,
+    /// Share of those bytes the scan found resources in, from 0 to 1.
+    pub coverage: f64,
+    pub types: Vec<TypeStats>,
+}
+
+fn like(text: &str) -> String {
+    format!(
+        "%{}%",
+        text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+    )
 }
 
 pub struct Index {
@@ -86,6 +123,8 @@ impl Index {
             connection.execute_batch(SCHEMA)?;
             connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
+        // Newer than the first indexes, which keep what they hold.
+        connection.execute_batch("CREATE TABLE IF NOT EXISTS about (key TEXT PRIMARY KEY, value TEXT NOT NULL);")?;
         Ok(Self { connection })
     }
 
@@ -141,44 +180,84 @@ impl Index {
         Ok(())
     }
 
-    /// Named resources whose name contains `query` (case-insensitive), at most `limit`.
-    pub fn search(&self, query: &str, limit: usize) -> Result<SearchResults> {
-        let query = query.trim();
+    /// Resources that match `text` (see [`Query`]), at most `limit`, best first.
+    pub fn search(&self, text: &str, limit: usize) -> Result<SearchResults> {
+        let query = Query::parse(text);
         if query.is_empty() {
             return Ok(SearchResults {
                 hits: Vec::new(),
                 truncated: false,
             });
         }
-        // Trigrams need three characters; shorter queries scan the names instead.
-        let (filter, pattern) = if query.chars().count() >= 3 {
-            (
-                "r.id IN (SELECT rowid FROM resource_names WHERE resource_names MATCH ?1)",
-                format!("\"{}\"", query.replace('"', "\"\"")),
-            )
-        } else {
-            (
-                "r.name LIKE ?1 ESCAPE '\\'",
-                format!(
-                    "%{}%",
-                    query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
-                ),
-            )
+        let mut filters: Vec<String> = Vec::new();
+        let mut values: Vec<Value> = Vec::new();
+        let mut filter = |sql: &str, value: Value| {
+            values.push(value);
+            filters.push(sql.replace('?', &format!("?{}", values.len())));
         };
+        // Trigrams need three characters; shorter words scan the names instead.
+        if query.text.chars().count() >= 3 {
+            filter(
+                "r.id IN (SELECT rowid FROM resource_names WHERE resource_names MATCH ?)",
+                format!("\"{}\"", query.text.replace('"', "\"\"")).into(),
+            );
+        } else if !query.text.is_empty() {
+            filter("r.name LIKE ? ESCAPE '\\'", like(&query.text).into());
+        }
+        if let Some(pattern) = &query.pattern {
+            let pattern = regex::RegexBuilder::new(pattern)
+                .case_insensitive(true)
+                .build()
+                .context("this pattern is not a regular expression")?;
+            self.connection.create_scalar_function(
+                "matches_pattern",
+                1,
+                FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+                move |context| Ok(pattern.is_match(context.get_raw(0).as_str().unwrap_or_default())),
+            )?;
+            filter("r.name IS NOT NULL AND matches_pattern(r.name) = ?", 1i64.into());
+        }
+        if let Some(name) = &query.type_name {
+            filter("r.type_name LIKE ? ESCAPE '\\'", like(name).into());
+        }
+        if let Some(path) = &query.archive {
+            filter("a.path LIKE ? ESCAPE '\\'", like(path).into());
+        }
+        // SQLite integers are signed: a bound past their range is no bound.
+        let bound = |value: u64| Value::from(i64::try_from(value).unwrap_or(i64::MAX));
+        for (sql, value) in [
+            ("r.size >= ?", query.min_size),
+            ("r.size <= ?", query.max_size),
+            ("r.offset >= ?", query.min_offset),
+            ("r.offset <= ?", query.max_offset),
+        ] {
+            if let Some(value) = value {
+                filter(sql, bound(value));
+            }
+        }
+        if query.unnamed {
+            filter("(r.name IS NULL) = ?", 1i64.into());
+        }
+        let count = values.len();
+        values.push(query.text.clone().into());
+        let prefix = like(&query.text);
+        values.push(prefix.trim_start_matches('%').to_owned().into());
+        values.push(((limit + 1) as i64).into());
         let sql = format!(
             "SELECT a.path, r.offset, r.size, r.type_name, r.name
              FROM resources r JOIN archives a ON a.id = r.archive_id
-             WHERE {filter}
-             ORDER BY r.name = ?2 COLLATE NOCASE DESC, r.name LIKE ?3 ESCAPE '\\' DESC, length(r.name), r.name, a.path
-             LIMIT ?4"
-        );
-        let prefix = format!(
-            "{}%",
-            query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+             WHERE {}
+             ORDER BY r.name = ?{} COLLATE NOCASE DESC, r.name LIKE ?{} ESCAPE '\\' DESC, length(r.name), r.name,
+                      a.path, r.offset
+             LIMIT ?{}",
+            filters.join(" AND "),
+            count + 1,
+            count + 2,
+            count + 3
         );
         let mut statement = self.connection.prepare(&sql)?;
         let mut hits = statement
-            .query_map(params![pattern, query, prefix, (limit + 1) as i64], |row| {
+            .query_map(params_from_iter(values), |row| {
                 Ok(Hit {
                     archive: row.get(0)?,
                     offset: row.get::<_, i64>(1)? as u64,
@@ -191,6 +270,95 @@ impl Index {
         let truncated = hits.len() > limit;
         hits.truncate(limit);
         Ok(SearchResults { hits, truncated })
+    }
+
+    /// What each archive holds, by type (the most bytes first).
+    pub fn statistics(&self) -> Result<Vec<ArchiveStats>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id, path, size, coverage FROM archives ORDER BY path")?;
+        let archives = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    ArchiveStats {
+                        archive: row.get(1)?,
+                        size: row.get::<_, i64>(2)? as u64,
+                        coverage: row.get(3)?,
+                        types: Vec::new(),
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut types = self.connection.prepare(
+            "SELECT type_name, count(*), count(name), sum(size) FROM resources WHERE archive_id = ?1
+             GROUP BY type_name ORDER BY sum(size) DESC",
+        )?;
+        archives
+            .into_iter()
+            .map(|(id, mut archive)| {
+                archive.types = types
+                    .query_map([id], |row| {
+                        Ok(TypeStats {
+                            type_name: row.get(0)?,
+                            count: row.get::<_, i64>(1)? as u64,
+                            named: row.get::<_, i64>(2)? as u64,
+                            size: row.get::<_, i64>(3)? as u64,
+                        })
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(archive)
+            })
+            .collect()
+    }
+
+    /// Every named resource of the types `types`, once per name and archive, by name.
+    pub fn named(&self, types: &[&str]) -> Result<Vec<Hit>> {
+        let marks = vec!["?"; types.len()].join(", ");
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT a.path, min(r.offset), max(r.size), r.type_name, r.name
+             FROM resources r JOIN archives a ON a.id = r.archive_id
+             WHERE r.name IS NOT NULL AND r.type_name IN ({marks})
+             GROUP BY a.path, r.name, r.type_name ORDER BY r.name"
+        ))?;
+        let hits = statement
+            .query_map(params_from_iter(types), |row| {
+                Ok(Hit {
+                    archive: row.get(0)?,
+                    offset: row.get::<_, i64>(1)? as u64,
+                    size: row.get::<_, i64>(2)? as u64,
+                    type_name: row.get(3)?,
+                    name: row.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(hits)
+    }
+
+    /// The game version the index was filled from, when the folder says it.
+    pub fn version(&self) -> Result<Option<String>> {
+        Ok(self
+            .connection
+            .query_row("SELECT value FROM about WHERE key = 'version'", [], |row| row.get(0))
+            .optional()?)
+    }
+
+    pub fn set_version(&self, version: &str) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO about (key, value) VALUES ('version', ?1)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [version],
+        )?;
+        Ok(())
+    }
+
+    /// Copies the index, as it is now, to `path`.
+    pub fn snapshot(&self, path: &Path) -> Result<()> {
+        if path.exists() {
+            std::fs::remove_file(path)?;
+        }
+        self.connection.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+        Ok(())
     }
 
     pub fn status(&self) -> Result<Status> {
@@ -239,7 +407,7 @@ mod tests {
     }
 
     fn names(results: &SearchResults) -> Vec<&str> {
-        results.hits.iter().map(|hit| hit.name.as_str()).collect()
+        results.hits.iter().filter_map(|hit| hit.name.as_deref()).collect()
     }
 
     #[test]
@@ -291,6 +459,99 @@ mod tests {
                 named: 5
             }
         );
+    }
+
+    #[test]
+    fn filters_narrow_a_search_and_unnamed_resources_can_be_found() {
+        let (mut index, dir) = temp_index("filters");
+        let entries = vec![
+            resource(0x10, Some("prop_bench_01"), Some("dr")),
+            resource(0x20, Some("bench"), Some("ft")),
+            resource(0x30, None, None),
+        ];
+        index.store("levels.rpf", 1, 1, &scan(entries)).unwrap();
+        index
+            .store(
+                "packs.rpf",
+                1,
+                1,
+                &scan(vec![resource(0x40, Some("bench"), Some("dr"))]),
+            )
+            .unwrap();
+
+        let drawables = index.search("bench type:drawable in:levels", 10).unwrap();
+        let pattern = index.search("/^prop_.*\\d$/", 10).unwrap();
+        let bad = index.search("/(/", 10);
+        let unnamed = index.search("is:unnamed", 10).unwrap();
+        let big = index.search("size:>1kb", 10).unwrap();
+        let at = index.search("offset:0x20", 10).unwrap();
+        let statistics = index.statistics().unwrap();
+        let named = index.named(&["Drawable"]).unwrap();
+        drop(index);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(names(&drawables), ["prop_bench_01"]);
+        assert_eq!(names(&pattern), ["prop_bench_01"]);
+        assert!(bad.is_err());
+        assert_eq!((unnamed.hits.len(), unnamed.hits[0].offset), (1, 0x30));
+        assert!(big.hits.is_empty());
+        assert_eq!(names(&at), ["bench"]);
+        assert_eq!(statistics.len(), 2);
+        assert_eq!(statistics[0].types.iter().map(|t| t.count).sum::<u64>(), 3);
+        assert_eq!(named.len(), 2);
+    }
+
+    #[test]
+    fn says_what_changed_between_two_indexes() {
+        let (mut before, dir) = temp_index("before");
+        let (mut after, other) = temp_index("after");
+        let bigger = ArchiveEntry {
+            size: 200,
+            ..resource(0x20, Some("car"), Some("dr"))
+        };
+        let old = vec![
+            resource(0x10, Some("gone"), Some("dr")),
+            resource(0x20, Some("car"), Some("dr")),
+            resource(0x30, Some("same"), Some("dr")),
+        ];
+        let new = vec![
+            bigger,
+            resource(0x30, Some("same"), Some("dr")),
+            resource(0x40, Some("fresh"), Some("ft")),
+            resource(0x50, None, None),
+        ];
+        before.store("levels.rpf", 1, 1, &scan(old)).unwrap();
+        before
+            .store("only_before.rpf", 1, 1, &scan(vec![resource(1, Some("x"), None)]))
+            .unwrap();
+        after.store("levels.rpf", 2, 2, &scan(new)).unwrap();
+        let copy = dir.join("copy.sqlite");
+        before.snapshot(&copy).unwrap();
+        drop(before);
+        let comparison = after.compare(&copy).unwrap();
+        let again = after.compare(&copy).unwrap();
+        let missing = after.compare(&dir.join("none.sqlite"));
+        drop(after);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&other).unwrap();
+
+        assert_eq!((comparison.added, comparison.removed, comparison.resized), (1, 1, 1));
+        let of = |change| {
+            comparison
+                .changes
+                .iter()
+                .find(|c| c.change == change)
+                .unwrap()
+                .name
+                .as_str()
+        };
+        assert_eq!(
+            (of(Change::Added), of(Change::Removed), of(Change::Resized)),
+            ("fresh", "gone", "car")
+        );
+        assert_eq!(comparison.archives.len(), 2);
+        assert_eq!(comparison, again);
+        assert!(missing.is_err());
     }
 
     #[test]

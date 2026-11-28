@@ -2765,6 +2765,7 @@ version = "0.26.0"
 dependencies = [
  "anyhow",
  "openvi-formats",
+ "regex",
  "rusqlite",
  "serde",
 ]

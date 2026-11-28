@@ -168,6 +168,9 @@ fn index_all(
 ) -> Result<IndexReport> {
     let archives = find_archives(root);
     let mut index = Index::open(database)?;
+    if let Err(error) = crate::mining::keep_previous(root, database, &index) {
+        eprintln!("could not keep the previous index: {error:#}");
+    }
     let mut report = IndexReport {
         archives: archives.len(),
         ..IndexReport::default()
@@ -222,26 +225,25 @@ fn index_all(
     Ok(report)
 }
 
+/// A resource of the index as the explorer lists it.
+pub(crate) fn entry_of(root: &Path, hit: openvi_index::Hit) -> Entry {
+    // Same path as the archive listing gives the resource, so it can be selected there.
+    let archive = root.join(native(&hit.archive));
+    Entry {
+        name: hit.name.unwrap_or_else(|| format!("{:#x}", hit.offset)),
+        path: PathBuf::from(format!("{}#{:x}", archive.display(), hit.offset)),
+        kind: EntryKind::Resource,
+        size: hit.size,
+        items: None,
+        offset: Some(hit.offset),
+        type_name: Some(Cow::Owned(hit.type_name)),
+        location: Some(hit.archive),
+    }
+}
+
 fn search(root: &Path, database: &Path, query: &str) -> Result<SearchView> {
     let results = Index::open(database)?.search(query, SEARCH_LIMIT)?;
-    let entries = results
-        .hits
-        .into_iter()
-        .map(|hit| {
-            // Same path as the archive listing gives the resource, so the result can be selected there.
-            let archive = root.join(native(&hit.archive));
-            Entry {
-                name: hit.name,
-                path: PathBuf::from(format!("{}#{:x}", archive.display(), hit.offset)),
-                kind: EntryKind::Resource,
-                size: hit.size,
-                items: None,
-                offset: Some(hit.offset),
-                type_name: Some(Cow::Owned(hit.type_name)),
-                location: Some(hit.archive),
-            }
-        })
-        .collect();
+    let entries = results.hits.into_iter().map(|hit| entry_of(root, hit)).collect();
     Ok(SearchView {
         entries,
         truncated: results.truncated,

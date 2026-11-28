@@ -14,8 +14,10 @@ import { ExportDialog } from './components/ExportDialog';
 import { FileList } from './components/FileList';
 import { FolderTree } from './components/FolderTree';
 import { HelpDialog } from './components/HelpDialog';
+import { InteriorPreview } from './components/InteriorPreview';
 import { InteriorsView } from './components/InteriorsView';
 import { MapView } from './components/MapView';
+import { MiningView } from './components/MiningView';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { ScanPanel } from './components/ScanPanel';
 import { SectionTabs } from './components/SectionTabs';
@@ -48,6 +50,7 @@ import {
   searchIndex,
   stopIndex,
 } from './lib/index';
+import type { Interior } from './lib/map';
 import {
   type History,
   itemName,
@@ -490,6 +493,12 @@ export function App() {
   const inSection = place?.kind === 'section' ? place : null;
   const openItem = (item: SectionPlace) => void go(item);
 
+  function showInterior(interior: Interior) {
+    setMapFocus({ x: interior.position[0], y: interior.position[1] });
+    setFilter('', 'map');
+    void go(sectionRoot('map'));
+  }
+
   /** The page of each section (its items are shown over it). */
   function page(id: Section): ReactNode {
     if (!root) return null;
@@ -544,13 +553,12 @@ export function App() {
           <InteriorsView
             root={root}
             filter={own}
-            onShow={(interior) => {
-              setMapFocus({ x: interior.position[0], y: interior.position[1] });
-              setFilter('', 'map');
-              void go(sectionRoot('map'));
-            }}
+            onOpen={(item) => openItem({ kind: 'section', section: 'interiors', item })}
+            onShow={showInterior}
           />
         );
+      case 'mining':
+        return <MiningView root={root} filter={own} onOpen={activate} onSearch={(query) => void runSearch(query)} />;
       default:
         return null;
     }
@@ -564,6 +572,9 @@ export function App() {
     }
     if (open.section === 'characters') return <CharacterPreview root={root} character={open.item} />;
     if (open.section === 'clothes') return <GarmentPreview root={root} garment={open.item} />;
+    if (open.section === 'interiors') {
+      return <InteriorPreview root={root} interior={open.item} onShow={showInterior} />;
+    }
     return <WeaponPreview root={root} weapon={open.item} />;
   }
 

@@ -10,6 +10,7 @@ import {
   type LucideIcon,
   Map as MapIcon,
   Music,
+  Pickaxe,
   Shirt,
   Users,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ const icons: Record<Section, LucideIcon> = {
   shaders: Blend,
   map: MapIcon,
   interiors: DoorOpen,
+  mining: Pickaxe,
 };
 
 /** The explorer, then the sections built from the game data, by family; arrows move between the tabs. */

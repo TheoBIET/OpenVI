@@ -15,6 +15,7 @@ mod fs;
 mod index;
 mod job;
 mod map;
+mod mining;
 mod model;
 mod movies;
 mod names;
@@ -60,6 +61,12 @@ pub fn run() {
             text::game_text,
             map::map_info,
             map::map_points,
+            map::map_roads,
+            map::map_lights,
+            map::map_ground,
+            map::map_ground_image,
+            map::map_grids,
+            map::interior_preview,
             map::map_area_preview,
             map::map_cell_preview,
             audio::audio_bank_list,
@@ -78,6 +85,9 @@ pub fn run() {
             batch::save_textures,
             batch::metadata_preview,
             batch::object_preview,
+            mining::mining_overview,
+            mining::compare_index,
+            mining::unplaced_models,
             bytes::bytes_size,
             bytes::bytes_read,
             bytes::bytes_find,
@@ -88,6 +98,7 @@ pub fn run() {
             shaders::shader,
             export::save_resource,
             export::save_texture,
+            export::save_capture,
             export::save_model
         ])
         .run(tauri::generate_context!())
