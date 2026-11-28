@@ -3,12 +3,12 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, ensure};
-use openvi_formats::audio::{AudioBank, AudioStream, audio_banks, bank_streams, stream_file};
+use openvi_formats::audio::{AudioBank, AudioStream, audio_banks, bank_streams, name_banks, stream_file};
+use openvi_formats::names;
 use tauri::AppHandle;
 use tauri::ipc::Response;
 
-use crate::index;
-use crate::progress::Reporter;
+use crate::{index, job};
 
 async fn blocking<T: Send + 'static>(job: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(job)
@@ -21,15 +21,22 @@ async fn blocking<T: Send + 'static>(job: impl FnOnce() -> Result<T> + Send + 's
 /// `catalog-progress`).
 #[tauri::command]
 pub async fn audio_bank_list(app: AppHandle, root: PathBuf) -> Result<Vec<AudioBank>, String> {
-    let root = index::canonical_root(&root)?;
-    let work = index::work_dir(&app)?;
-    let reporter = Reporter::new(app);
-    blocking(move || {
-        reporter.step("Opening the audio index…");
-        let scanning = reporter.clone();
-        audio_banks(&root, &work, move |done, total| {
+    job::run(app, root, |job| {
+        job.reporter.step("Opening the audio index…");
+        let scanning = job.reporter.clone();
+        let banks = audio_banks(&job.root, &job.work, move |done, total| {
             scanning.bytes("Scanning audio.rpf: finding the sound banks", done, total);
-        })
+        })?;
+        // Names come from an indexed install: finding them never delays a first listen.
+        if !names::is_ready(&job.work) || !job.cache().join("audio.json").is_file() {
+            return Ok(banks);
+        }
+        job.reporter.step("Naming the banks (a minute or two, once)…");
+        if let Err(error) = name_banks(&job.root, &job.work) {
+            eprintln!("could not name the banks: {error:#}");
+            return Ok(banks);
+        }
+        audio_banks(&job.root, &job.work, |_, _| {})
     })
     .await
 }

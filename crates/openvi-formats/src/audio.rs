@@ -6,7 +6,7 @@
 //! Ogg Opus without decoding; PCM ones WAV. A multichannel music stream holds several stems: its first one is played.
 //! Names appear where SixNG recovered them (`audio-meta`, `names`); the rest go by offset and hash.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -96,6 +96,57 @@ fn names(work_dir: &Path) -> (BTreeMap<u64, String>, BTreeMap<u64, BTreeMap<u32,
         .filter_map(|(bank, hash)| Some((bank, sixng_core::names::lookup(hash, sixng_core::names::Ctx::Audio)?)))
         .collect();
     (banks, sixng_core::names::load_stream_names(work_dir, AUDIO_ARCHIVE))
+}
+
+/// Finds the names of the banks and their streams, once per state of the archive: the metadata files of `audio.rpf` say
+/// which container each bank is, and the name dictionary which name a container's hash is. Needs the archive's scan,
+/// its audio index and the dictionary (`names::ensure`).
+pub fn name_banks(game_root: &Path, work_dir: &Path) -> Result<()> {
+    let path = game_root.join(AUDIO_ARCHIVE);
+    let marker = work_dir
+        .join("names")
+        .join(format!("audio.{}.done", crate::model::version(&path)));
+    if marker.is_file() {
+        return Ok(());
+    }
+    let workspace = sixng_core::export::Workspace::new(game_root, work_dir);
+    let archive = workspace.resolve(AUDIO_ARCHIVE)?;
+    let scan = crate::index_cache::load(&workspace.index_dir(), AUDIO_ARCHIVE)?;
+    let metadata: Vec<&sixng_core::scan::Entry> = scan
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == sixng_core::classify::Kind::Bin)
+        .collect();
+    let index = audio_index(game_root, work_dir, |_, _| {})?;
+    let banks: Vec<(u64, HashSet<u32>)> = index
+        .banks
+        .iter()
+        .map(|bank| (bank.off, bank.streams.iter().map(|stream| stream.id).collect()))
+        .collect();
+    let sizes: Vec<(u64, u64)> = index.banks.iter().map(|bank| (bank.off, bank.size)).collect();
+    // SixNG writes the decoded metadata too, which nothing here reads.
+    let out = work_dir.join("audio_meta");
+    let exported = sixng_core::audiometa::export(&archive, &metadata, &banks, &sizes, &out);
+    let _ = std::fs::remove_dir_all(&out);
+    let (_, _, containers, list) = exported?;
+    if !containers.is_empty() {
+        sixng_core::audiometa::save_containers(work_dir, AUDIO_ARCHIVE, &containers)?;
+        sixng_core::audiometa::save_groups(work_dir, AUDIO_ARCHIVE, &sixng_core::audiometa::bank_groups(&list))?;
+        let streams: BTreeMap<u64, Vec<u32>> = index
+            .banks
+            .iter()
+            .map(|bank| (bank.off, bank.streams.iter().map(|stream| stream.id).collect()))
+            .collect();
+        sixng_core::names::add_bank_names(
+            work_dir,
+            AUDIO_ARCHIVE,
+            &sixng_core::audiometa::bank_container(&containers),
+            &streams,
+        )?;
+        sixng_core::names::reload();
+    }
+    std::fs::write(marker, [])?;
+    Ok(())
 }
 
 /// Every bank that holds sound, named ones first. Scans `audio.rpf` the first time (`progress` in bytes).

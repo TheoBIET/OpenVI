@@ -69,6 +69,8 @@ export function VehiclesView({
   const [saved, setSaved] = useState<Outcome | null>(null);
   /** The row the preview pane shows. */
   const [selected, setSelected] = useState<Vehicle | null>(null);
+  /** The row the selected one is compared with. */
+  const [compared, setCompared] = useState<Vehicle | null>(null);
 
   const rows = useMemo(() => {
     if (loaded.state !== 'ready') return [];
@@ -171,10 +173,19 @@ export function VehiclesView({
               role="row"
               title={vehicle.model ? `Double-click to see ${vehicle.model} in 3D` : vehicle.modelHash}
               data-row={vehicle.modelHash}
-              onClick={() => setSelected(vehicle)}
+              onClick={(event) => {
+                if ((event.ctrlKey || event.metaKey) && selected && selected.modelHash !== vehicle.modelHash) {
+                  setCompared(vehicle);
+                  return;
+                }
+                setSelected(vehicle);
+                setCompared(null);
+              }}
               onDoubleClick={() => onOpen(vehicle)}
               className={`grid h-6 cursor-default items-center gap-3 px-3 ${
-                selected?.modelHash === vehicle.modelHash ? 'row-selected' : 'hover:bg-secondary'
+                selected?.modelHash === vehicle.modelHash || compared?.modelHash === vehicle.modelHash
+                  ? 'row-selected'
+                  : 'hover:bg-secondary'
               }`}
               style={grid}
             >
@@ -211,8 +222,72 @@ export function VehiclesView({
           ))}
         </div>
       </main>
-      {selected && <VehiclePane root={root} vehicle={selected} onOpen={() => onOpen(selected)} />}
+      {selected && compared && <ComparePane vehicles={[selected, compared]} onClose={() => setCompared(null)} />}
+      {selected && !compared && <VehiclePane root={root} vehicle={selected} onOpen={() => onOpen(selected)} />}
     </div>
+  );
+}
+
+/** What two vehicles are compared on; `better` says which way wins. */
+const comparedOn: {
+  label: string;
+  key: 'mass' | 'maxSpeed' | 'gears' | 'driveForce' | 'steeringLock';
+  unit: string;
+}[] = [
+  { label: 'Top speed', key: 'maxSpeed', unit: 'km/h' },
+  { label: 'Drive force', key: 'driveForce', unit: '' },
+  { label: 'Mass', key: 'mass', unit: 'kg' },
+  { label: 'Gears', key: 'gears', unit: '' },
+  { label: 'Steering lock', key: 'steeringLock', unit: 'rad' },
+];
+
+/** Two vehicles side by side: each value as a bar against the greater of the two. */
+function ComparePane({ vehicles, onClose }: { vehicles: [Vehicle, Vehicle]; onClose: () => void }) {
+  const [first, second] = vehicles;
+  const nameOf = (vehicle: Vehicle) => vehicle.displayName ?? vehicle.model ?? vehicle.modelHash;
+  const colours = ['bg-primary', 'bg-highlight'];
+  return (
+    <PreviewPane title={`${nameOf(first)} / ${nameOf(second)}`} subtitle="Compared" onOpen={null}>
+      <PreviewSection>
+        {comparedOn.map(({ label, key, unit }) => {
+          const values = [first[key], second[key]];
+          const most = Math.max(...values.map((value) => value ?? 0), 1e-9);
+          return (
+            <div key={key} className="mb-3">
+              <p className="text-muted-foreground">{label}</p>
+              {values.map((value, side) => (
+                <div key={side === 0 ? first.modelHash : second.modelHash} className="flex h-5 items-center gap-2">
+                  <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
+                    <span
+                      className={`block h-full ${colours[side]}`}
+                      style={{ width: `${((value ?? 0) / most) * 100}%` }}
+                    />
+                  </span>
+                  <span className="w-24 text-right font-mono tabular-nums">
+                    {value === null ? '—' : `${number(value, value < 10 ? 3 : 0)} ${unit}`}
+                  </span>
+                </div>
+              ))}
+            </div>
+          );
+        })}
+        <p className="flex items-center gap-2">
+          <span className="size-2 rounded-full bg-primary" />
+          {nameOf(first)}
+        </p>
+        <p className="flex items-center gap-2">
+          <span className="size-2 rounded-full bg-highlight" />
+          {nameOf(second)}
+        </p>
+        <button
+          type="button"
+          onClick={onClose}
+          className="mt-3 inline-flex h-6 items-center rounded-sm border border-border px-2 hover:bg-muted"
+        >
+          Stop comparing
+        </button>
+      </PreviewSection>
+    </PreviewPane>
   );
 }
 
@@ -253,6 +328,7 @@ function VehiclePane({ root, vehicle, onOpen }: { root: string; vehicle: Vehicle
             ['Tyre', vehicle.tyre, true],
           ]}
         />
+        <p className="mt-2 text-muted-foreground">Ctrl+click another vehicle to compare them.</p>
       </PreviewSection>
     </PreviewPane>
   );
