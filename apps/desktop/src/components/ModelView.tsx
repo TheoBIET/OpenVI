@@ -5,6 +5,7 @@ import { type Outcome, runExport } from '../lib/actions';
 import { saveModel } from '../lib/export';
 import { isAssembly, type ModelStats, type RenderMode } from '../lib/scene';
 import { AnimationBar } from './AnimationBar';
+import { CaptureButtons } from './CaptureButtons';
 import { SavedNote } from './copy';
 import { ErrorPanel } from './ErrorPanel';
 import { MaterialsPanel } from './MaterialsPanel';
@@ -101,6 +102,7 @@ export function ModelView({
         <SavedNote outcome={saved} className="max-w-72" />
         <span className="flex shrink-0 items-center gap-1 whitespace-nowrap">
           {actions}
+          <CaptureButtons view={() => handle?.capturable ?? null} name={title} onDone={setSaved} />
           {!assembly && (
             <button
               type="button"

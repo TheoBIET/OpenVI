@@ -14,6 +14,7 @@ pub mod cutscenes;
 pub mod export;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
+pub mod ground;
 pub mod index_cache;
 pub mod map;
 pub mod model;

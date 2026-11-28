@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 
-import { at } from './map';
+import { at, type Grid, type Ground } from './map';
 
 /** Entities as the backend sends them: 16 bytes each, x, y, z (f32, metres, Z-up) and the model index (u32). */
 export type MapPoints = { positions: Float32Array; models: Uint32Array; count: number };
@@ -34,6 +34,47 @@ function heightColour(z: number, low: number, high: number, out: THREE.Color): T
   return t < 0.5 ? out.copy(LOW).lerp(MID, t * 2) : out.copy(MID).lerp(HIGH, (t - 0.5) * 2);
 }
 
+/** Road classes as the game numbers them, seen by their speeds: 0 freeway, 1 and 2 main roads, the rest streets. */
+export function roadColour(kind: number): [number, number, number] {
+  if (kind >>> 24 !== 0) return [0.22, 0.45, 0.6];
+  const road = kind & 0xff;
+  if (road === 0) return [1, 0.45, 0.3];
+  if (road <= 2) return [0.95, 0.75, 0.35];
+  return [0.7, 0.7, 0.7];
+}
+
+export function readRoads(buffer: ArrayBuffer): { positions: Float32Array; colours: Float32Array; count: number } {
+  const count = Math.floor(buffer.byteLength / 28);
+  const view = new DataView(buffer);
+  const positions = new Float32Array(count * 6);
+  const colours = new Float32Array(count * 6);
+  for (let index = 0; index < count; index++) {
+    const start = index * 28;
+    const colour = roadColour(view.getUint32(start + 24, true));
+    for (let end = 0; end < 2; end++) {
+      positions[index * 6 + end * 3] = view.getFloat32(start + end * 12, true);
+      positions[index * 6 + end * 3 + 1] = view.getFloat32(start + end * 12 + 4, true);
+      colours.set(colour, index * 6 + end * 3);
+    }
+  }
+  return { positions, colours, count };
+}
+
+export function readLights(buffer: ArrayBuffer): { positions: Float32Array; colours: Float32Array; count: number } {
+  const count = Math.floor(buffer.byteLength / 16);
+  const view = new DataView(buffer);
+  const positions = new Float32Array(count * 3);
+  const colours = new Float32Array(count * 3);
+  for (let index = 0; index < count; index++) {
+    const start = index * 16;
+    positions[index * 3] = view.getFloat32(start, true);
+    positions[index * 3 + 1] = view.getFloat32(start + 4, true);
+    const colour = view.getUint32(start + 12, true);
+    colours.set([((colour >> 16) & 0xff) / 255, ((colour >> 8) & 0xff) / 255, (colour & 0xff) / 255], index * 3);
+  }
+  return { positions, colours, count };
+}
+
 export type MapHandle = {
   /** Highlights the entities whose model is in `models` (null: every entity by height). */
   highlight: (models: ReadonlySet<number> | null) => void;
@@ -43,6 +84,13 @@ export type MapHandle = {
   center: () => { x: number; y: number };
   /** Shows or hides the interiors' squares. */
   showInteriors: (shown: boolean) => void;
+  /** Roads (28 bytes a segment), lights (16 bytes each), the ground's picture, a grid; null takes a layer away. */
+  setRoads: (buffer: ArrayBuffer | null) => void;
+  setLights: (buffer: ArrayBuffer | null) => void;
+  setGround: (picture: { ground: Ground; url: string } | null) => void;
+  setGrid: (grid: Grid | null) => void;
+  /** Shows or hides the entities themselves. */
+  showEntities: (shown: boolean) => void;
   /** Marks one entity (or none). */
   mark: (index: number | null) => void;
   dispose: () => void;
@@ -94,7 +142,22 @@ export function mountMap(
   const colours = new Float32Array(points.count * 3);
   geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
   const material = new THREE.PointsMaterial({ size: 2, sizeAttenuation: false, vertexColors: true });
-  scene.add(new THREE.Points(geometry, material));
+  const entityLayer = new THREE.Points(geometry, material);
+  scene.add(entityLayer);
+
+  /** Layers put in and taken away: each frees what it held. */
+  const layers = new Map<string, { object: THREE.Object3D; free: () => void }>();
+  function setLayer(name: string, object: THREE.Object3D | null, free: () => void = () => undefined) {
+    const old = layers.get(name);
+    if (old) {
+      scene.remove(old.object);
+      old.free();
+      layers.delete(name);
+    }
+    if (!object) return;
+    scene.add(object);
+    layers.set(name, { object, free });
+  }
 
   const interiorPositions = new Float32Array((interiors.length / 2) * 3);
   for (let index = 0; index < interiors.length / 2; index++) {
@@ -232,6 +295,92 @@ export function mountMap(
     showInteriors(shown) {
       interiorLayer.visible = shown;
     },
+    setRoads(buffer) {
+      if (!buffer) {
+        setLayer('roads', null);
+        return;
+      }
+      const roads = readRoads(buffer);
+      const roadGeometry = new THREE.BufferGeometry();
+      roadGeometry.setAttribute('position', new THREE.BufferAttribute(roads.positions, 3));
+      roadGeometry.setAttribute('color', new THREE.BufferAttribute(roads.colours, 3));
+      const roadMaterial = new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false });
+      const lines = new THREE.LineSegments(roadGeometry, roadMaterial);
+      lines.renderOrder = 1;
+      setLayer('roads', lines, () => {
+        roadGeometry.dispose();
+        roadMaterial.dispose();
+      });
+    },
+    setLights(buffer) {
+      if (!buffer) {
+        setLayer('lights', null);
+        return;
+      }
+      const lights = readLights(buffer);
+      const lightGeometry = new THREE.BufferGeometry();
+      lightGeometry.setAttribute('position', new THREE.BufferAttribute(lights.positions, 3));
+      lightGeometry.setAttribute('color', new THREE.BufferAttribute(lights.colours, 3));
+      const lightMaterial = new THREE.PointsMaterial({
+        size: 2,
+        sizeAttenuation: false,
+        vertexColors: true,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthTest: false,
+      });
+      const glow = new THREE.Points(lightGeometry, lightMaterial);
+      glow.renderOrder = 1;
+      setLayer('lights', glow, () => {
+        lightGeometry.dispose();
+        lightMaterial.dispose();
+      });
+    },
+    setGround(picture) {
+      if (!picture) {
+        setLayer('ground', null);
+        return;
+      }
+      const [x0, y0, x1, y1] = picture.ground.bounds;
+      const texture = new THREE.TextureLoader().load(picture.url);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      const groundGeometry = new THREE.PlaneGeometry(x1 - x0, y1 - y0);
+      // Dimmed, so what is placed on it still reads.
+      const groundMaterial = new THREE.MeshBasicMaterial({ map: texture, color: 0x8a8a8a });
+      const plane = new THREE.Mesh(groundGeometry, groundMaterial);
+      plane.position.set((x0 + x1) / 2, (y0 + y1) / 2, -2);
+      plane.renderOrder = -1;
+      setLayer('ground', plane, () => {
+        texture.dispose();
+        groundGeometry.dispose();
+        groundMaterial.dispose();
+        URL.revokeObjectURL(picture.url);
+      });
+    },
+    setGrid(cells) {
+      if (!cells) {
+        setLayer('grid', null);
+        return;
+      }
+      const side = cells.cell;
+      const corners = new Float32Array(cells.cells.length * 24);
+      cells.cells.forEach(([column, row], index) => {
+        const x = column * side;
+        const y = row * side;
+        const outline = [x, y, 0, x + side, y, 0, x + side, y, 0, x + side, y + side, 0];
+        corners.set([...outline, x + side, y + side, 0, x, y + side, 0, x, y + side, 0, x, y, 0], index * 24);
+      });
+      const gridGeometry = new THREE.BufferGeometry();
+      gridGeometry.setAttribute('position', new THREE.BufferAttribute(corners, 3));
+      const gridMaterial = new THREE.LineBasicMaterial({ color: '#e2ad4b', transparent: true, opacity: 0.5 });
+      setLayer('grid', new THREE.LineSegments(gridGeometry, gridMaterial), () => {
+        gridGeometry.dispose();
+        gridMaterial.dispose();
+      });
+    },
+    showEntities(shown) {
+      entityLayer.visible = shown;
+    },
     mark(index) {
       marker.visible = index !== null;
       if (index !== null) marker.position.set(at(points.positions, index * 3), at(points.positions, index * 3 + 1), 1);
@@ -241,6 +390,7 @@ export function mountMap(
       observer.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      for (const name of [...layers.keys()]) setLayer(name, null);
       controls.dispose();
       geometry.dispose();
       material.dispose();

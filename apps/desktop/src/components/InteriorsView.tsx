@@ -16,10 +16,12 @@ const idOf = (interior: Interior) => `${interior.name}@${interior.position.join(
 export function InteriorsView({
   root,
   filter,
+  onOpen,
   onShow,
 }: {
   root: string;
   filter: string;
+  onOpen: (interior: Interior) => void;
   onShow: (interior: Interior) => void;
 }) {
   const { loaded, progress, retry } = useSection(root, () => mapInfo(root).then((info) => info.interiors));
@@ -71,7 +73,7 @@ export function InteriorsView({
         <div
           tabIndex={0}
           aria-label="Interiors list"
-          onKeyDown={listKeys(rows, idOf, selected, setSelected, onShow)}
+          onKeyDown={listKeys(rows, idOf, selected, setSelected, onOpen)}
           className="flex-1 overflow-auto outline-none"
         >
           {rows.length === 0 && <p className="px-3 py-6 text-center text-muted-foreground">No interior matches.</p>}
@@ -81,9 +83,9 @@ export function InteriorsView({
               key={`${idOf(interior)}#${index}`}
               role="row"
               data-row={idOf(interior)}
-              title="Double-click to see it on the map"
+              title="Double-click to see it in 3D"
               onClick={() => setSelected(interior)}
-              onDoubleClick={() => onShow(interior)}
+              onDoubleClick={() => onOpen(interior)}
               className={`grid h-6 cursor-default items-center gap-3 px-3 ${
                 selected && idOf(selected) === idOf(interior) ? 'row-selected' : 'hover:bg-secondary'
               }`}
@@ -107,7 +109,7 @@ export function InteriorsView({
         </div>
       </main>
       {selected && (
-        <PreviewPane title={selected.name} subtitle="Interior" onOpen={() => onShow(selected)}>
+        <PreviewPane title={selected.name} subtitle="Interior" onOpen={() => onOpen(selected)}>
           <PreviewSection>
             <Properties
               rows={[

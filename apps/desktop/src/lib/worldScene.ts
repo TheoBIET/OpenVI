@@ -8,7 +8,8 @@ import { convertFileSrc } from '@tauri-apps/api/core';
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 
-import { at, CELL } from './map';
+import { type Capturable, pictureOf } from './capture';
+import { at, CELL, type Detail } from './map';
 import type { MapPoints } from './mapScene';
 import { type LoadedModel, loadGlb } from './scene';
 
@@ -35,18 +36,67 @@ export type WorldHandle = {
   setSpeed: (speed: number) => void;
   /** How many rings of cells around the camera are loaded (1: 3×3, 2: 5×5…). */
   setDetail: (rings: number) => void;
-  /** Moves the camera above RAGE `(x, y)`, looking north. */
-  teleport: (x: number, y: number) => void;
+  /** Moves the camera above RAGE `(x, y)`, looking north; or exactly where `view` says. */
+  teleport: (x: number, y: number, view?: { z?: number; yaw?: number; pitch?: number }) => void;
+  /** Where the camera is and looks. */
+  view: () => { x: number; y: number; z: number; yaw: number; pitch: number };
+  setMode: (mode: WorldMode) => void;
+  setWeather: (weather: Weather) => void;
+  /** Loads the stand-ins of what is far, after what is near. */
+  setFar: (shown: boolean) => void;
+  capturable: Capturable;
   dispose: () => void;
 };
 
-type AssemblyPart = { glb: string; matrix: number[] };
+/** An entity under a click: its model and where it stands (RAGE space, metres). */
+export type Picked = { name: string; x: number; y: number; z: number; distance: number; detail: Detail };
+
+/** How the world is drawn: as it is, plain grey, or its triangles. */
+export type WorldMode = 'lit' | 'clay' | 'wireframe';
+
+/** How far one sees: 1 is the usual, 0.1 a thick fog. */
+export type Weather = 'clear' | 'cloudy' | 'fog';
+
+type AssemblyPart = { name: string; glb: string; matrix: number[] };
+
+/** Cells by detail: their side, and how many rings of them around the camera. The stand-ins come after what is near. */
+const FAR_CELLS: { detail: Detail; size: number; rings: number }[] = [
+  { detail: 'low', size: 512, rings: 2 },
+  { detail: 'far', size: 2048, rings: 2 },
+];
+
+type Extent = { min: THREE.Vector2; max: THREE.Vector2 };
+
+/** Leaves out, in the vertex and fragment stages, what stands inside `extent` (its `origin`, in GLSL). */
+function hideInside(shader: THREE.WebGLProgramParametersWithUniforms, extent: Extent, origin: string) {
+  shader.uniforms['hideMin'] = { value: extent.min };
+  shader.uniforms['hideMax'] = { value: extent.max };
+  shader.vertexShader = shader.vertexShader
+    .replace(
+      'void main() {',
+      ['uniform vec2 hideMin;', 'uniform vec2 hideMax;', 'varying float vHidden;', 'void main() {'].join('\n'),
+    )
+    .replace(
+      '#include <begin_vertex>',
+      [
+        '#include <begin_vertex>',
+        `vec3 hideOrigin = ${origin};`,
+        'vHidden = step(hideMin.x, hideOrigin.x) * step(hideOrigin.x, hideMax.x)',
+        '  * step(hideMin.y, hideOrigin.z) * step(hideOrigin.z, hideMax.y);',
+      ].join('\n'),
+    );
+  shader.fragmentShader = shader.fragmentShader.replace(
+    'void main() {',
+    ['varying float vHidden;', 'void main() {', '  if (vHidden > 0.5) discard;'].join('\n'),
+  );
+}
 
 function isPart(value: unknown): value is AssemblyPart {
   if (typeof value !== 'object' || value === null) return false;
   const glb: unknown = Reflect.get(value, 'glb');
   const matrix: unknown = Reflect.get(value, 'matrix');
-  return typeof glb === 'string' && Array.isArray(matrix) && matrix.length === 16;
+  const name: unknown = Reflect.get(value, 'name');
+  return typeof name === 'string' && typeof glb === 'string' && Array.isArray(matrix) && matrix.length === 16;
 }
 
 /** Largest side of a texture in the world view: a city block of full-size textures runs the GPU out of memory. */
@@ -100,8 +150,9 @@ function groundNear(points: MapPoints, x: number, y: number): number {
 export function mountWorld(
   host: HTMLElement,
   points: MapPoints,
-  loadCell: (column: number, row: number) => Promise<string>,
+  loadCell: (column: number, row: number, size: number, detail: Detail) => Promise<string>,
   onStatus: (status: WorldStatus) => void,
+  onPick: (picked: Picked | null) => void,
   start: { x: number; y: number },
 ): WorldHandle {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -158,29 +209,56 @@ export function mountWorld(
   cloudGeometry.setAttribute('color', new THREE.BufferAttribute(tints, 3));
   const cloudMaterial = new THREE.PointsMaterial({ size: 1.6, vertexColors: true, sizeAttenuation: true });
   // Points inside the loaded cells are hidden: the real models stand there.
-  const hidden = { min: new THREE.Vector2(1, 1), max: new THREE.Vector2(0, 0) };
-  cloudMaterial.onBeforeCompile = (shader) => {
-    shader.uniforms['hideMin'] = { value: hidden.min };
-    shader.uniforms['hideMax'] = { value: hidden.max };
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        'void main() {',
-        ['uniform vec2 hideMin;', 'uniform vec2 hideMax;', 'varying float vHidden;', 'void main() {'].join('\n'),
-      )
-      .replace(
-        '#include <begin_vertex>',
-        [
-          '#include <begin_vertex>',
-          'vHidden = step(hideMin.x, position.x) * step(position.x, hideMax.x)',
-          '  * step(hideMin.y, position.z) * step(position.z, hideMax.y);',
-        ].join('\n'),
-      );
-    shader.fragmentShader = shader.fragmentShader.replace(
-      'void main() {',
-      ['varying float vHidden;', 'void main() {', '  if (vHidden > 0.5) discard;'].join('\n'),
-    );
-  };
-  scene.add(new THREE.Points(cloudGeometry, cloudMaterial));
+  const none = (): Extent => ({ min: new THREE.Vector2(1, 1), max: new THREE.Vector2(0, 0) });
+  /** What each detail covers: what is coarser is hidden there. */
+  const covered: Record<Detail, Extent> = { high: none(), low: none(), far: none() };
+  /** The whole extent of the loaded cells, for the points. */
+  const coveredByAny = none();
+  cloudMaterial.onBeforeCompile = (shader) => hideInside(shader, coveredByAny, 'position');
+  const cloudPoints = new THREE.Points(cloudGeometry, cloudMaterial);
+  scene.add(cloudPoints);
+
+  /** Materials of the stand-ins: copies that leave out what a finer detail covers. */
+  const standIns = new Map<string, THREE.Material>();
+  function materialFor(material: THREE.Material, detail: Detail): THREE.Material {
+    if (detail === 'high') return material;
+    const key = `${detail}:${material.uuid}`;
+    let copy = standIns.get(key);
+    if (!copy) {
+      copy = material.clone();
+      const extent = covered[detail === 'low' ? 'high' : 'low'];
+      copy.onBeforeCompile = (shader) =>
+        hideInside(shader, extent, '(modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz');
+      // Programs are shared by source: each detail reads its own extent.
+      copy.customProgramCacheKey = () => `stand-in:${detail}`;
+      standIns.set(key, copy);
+    }
+    return copy;
+  }
+
+  // Render modes: one material for everything, with the sky, the sea and the points put away.
+  const clay = new THREE.MeshStandardMaterial({ color: 0xb0b0b0, roughness: 0.9 });
+  const wire = new THREE.MeshBasicMaterial({ color: 0x38d6ff, wireframe: true });
+  let waterShown = true;
+  function setMode(mode: WorldMode) {
+    scene.overrideMaterial = null;
+    if (mode === 'clay') scene.overrideMaterial = clay;
+    else if (mode === 'wireframe') scene.overrideMaterial = wire;
+    const plain = mode === 'lit';
+    sky.visible = plain;
+    cloudPoints.visible = plain;
+    water.visible = plain && waterShown;
+    scene.background = plain ? null : new THREE.Color(0x121212);
+  }
+  function setWeather(weather: Weather) {
+    const [near, far, turbidity] = { clear: [600, 9000, 4], cloudy: [400, 4000, 12], fog: [20, 600, 18] }[weather];
+    if (scene.fog instanceof THREE.Fog) {
+      scene.fog.near = near ?? 600;
+      scene.fog.far = far ?? 4000;
+    }
+    const uniform = sky.material.uniforms['turbidity'];
+    if (uniform) uniform.value = turbidity;
+  }
 
   function setTime(hour: number) {
     const angle = ((hour - 6) / 12) * Math.PI;
@@ -192,7 +270,6 @@ export function mountWorld(
       if (uniform) uniform.value = value;
     };
     set('sunPosition', direction.clone());
-    set('turbidity', 6);
     set('rayleigh', elevation > 0 ? 1.6 : 0.4);
     set('mieCoefficient', 0.005);
     set('mieDirectionalG', 0.8);
@@ -231,8 +308,11 @@ export function mountWorld(
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   let dragging: { x: number; y: number } | null = null;
+  /** Where a press began: a release there is a click. */
+  let pressedAt: { x: number; y: number } | null = null;
   const onDown = (event: PointerEvent) => {
     dragging = { x: event.clientX, y: event.clientY };
+    pressedAt = dragging;
     renderer.domElement.setPointerCapture(event.pointerId);
     renderer.domElement.focus();
   };
@@ -242,9 +322,55 @@ export function mountWorld(
     camera.rotation.x = Math.min(Math.max(camera.rotation.x - (event.clientY - dragging.y) * 0.0035, -1.5), 1.5);
     dragging = { x: event.clientX, y: event.clientY };
   };
-  const onUp = () => {
+  const onUp = (event: PointerEvent) => {
     dragging = null;
+    if (pressedAt && Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) < 4) pick(event);
+    pressedAt = null;
   };
+  const raycaster = new THREE.Raycaster();
+  const marker = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#ff4fa3'));
+  marker.visible = false;
+  scene.add(marker);
+  function pick(event: PointerEvent) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    raycaster.setFromCamera(
+      new THREE.Vector2(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1,
+      ),
+      camera,
+    );
+    const groups = [...cells.values()].filter((value): value is THREE.Group => value !== 'loading');
+    const hits = raycaster.intersectObjects(groups, true);
+    for (const hit of hits) {
+      const { object, instanceId } = hit;
+      if (!(object instanceof THREE.InstancedMesh) || instanceId === undefined) continue;
+      const placed: unknown = object.userData['placed'];
+      const detail: unknown = object.userData['detail'];
+      if (!Array.isArray(placed) || (detail !== 'high' && detail !== 'low' && detail !== 'far')) continue;
+      const name: unknown = object.userData['name'];
+      const matrix: unknown = placed[instanceId];
+      if (typeof name !== 'string' || !(matrix instanceof THREE.Matrix4)) continue;
+      const at3 = new THREE.Vector3().setFromMatrixPosition(matrix);
+      // A stand-in put away under finer cells is not what one sees.
+      if (detail !== 'high') {
+        const extent = covered[detail === 'low' ? 'high' : 'low'];
+        if (at3.x >= extent.min.x && at3.x <= extent.max.x && at3.z >= extent.min.y && at3.z <= extent.max.y) continue;
+      }
+      const instance = new THREE.Matrix4();
+      object.getMatrixAt(instanceId, instance);
+      const own: unknown = object.geometry;
+      if (own instanceof THREE.BufferGeometry) {
+        if (!own.boundingBox) own.computeBoundingBox();
+        if (own.boundingBox) marker.box.copy(own.boundingBox).applyMatrix4(instance);
+        marker.visible = true;
+      }
+      onPick({ name, x: at3.x, y: -at3.z, z: at3.y, distance: hit.distance, detail });
+      return;
+    }
+    marker.visible = false;
+    onPick(null);
+  }
   const onWheel = (event: WheelEvent) => {
     event.preventDefault();
     speed = Math.min(Math.max(speed * (event.deltaY < 0 ? 1.15 : 1 / 1.15), 2), 400);
@@ -254,14 +380,17 @@ export function mountWorld(
   renderer.domElement.addEventListener('pointerup', onUp);
   renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
 
-  function teleport(x: number, y: number) {
-    camera.position.set(x, groundNear(points, x, y) + 35, -y);
-    camera.rotation.set(-0.25, 0, 0);
+  function teleport(x: number, y: number, view: { z?: number; yaw?: number; pitch?: number } = {}) {
+    camera.position.set(x, view.z ?? groundNear(points, x, y) + 35, -y);
+    camera.rotation.set(view.pitch ?? -0.25, view.yaw ?? 0, 0);
   }
   teleport(start.x, start.y);
 
   // Streaming.
   let rings = 1;
+  let farShown = true;
+  /** When a cell that failed may be asked for again. */
+  const retryAt = new Map<string, number>();
   const cells = new Map<string, THREE.Group | 'loading'>();
   const templates = new Map<string, Promise<LoadedModel>>();
   let fetching: string | null = null;
@@ -270,8 +399,13 @@ export function mountWorld(
   const life = { disposed: false };
   const gone = () => life.disposed;
 
-  async function buildCell(key: string, column: number, row: number) {
-    const manifest = await loadCell(column, row);
+  type Place = { column: number; row: number; size: number; detail: Detail };
+  const keyOf = ({ column, row, detail }: Place) => `${detail}:${column},${row}`;
+  /** The square each cell on screen covers. */
+  const places = new Map<string, Place>();
+
+  async function buildCell(key: string, place: Place) {
+    const manifest = await loadCell(place.column, place.row, place.size, place.detail);
     if (gone()) return;
     const response = await fetch(convertFileSrc(manifest));
     const json: unknown = await response.json();
@@ -284,13 +418,15 @@ export function mountWorld(
     hideLoaded();
     if (!Array.isArray(models)) return;
     // Placements by model: each model is loaded once (a few at a time, for every cell together), then placed.
-    const byModel = new Map<string, number[][]>();
+    const byModel = new Map<string, { name: string; matrices: number[][] }>();
     for (const part of models.filter(isPart)) {
-      byModel.set(part.glb, [...(byModel.get(part.glb) ?? []), part.matrix]);
+      const known = byModel.get(part.glb);
+      if (known) known.matrices.push(part.matrix);
+      else byModel.set(part.glb, { name: part.name, matrices: [part.matrix] });
     }
     // Not awaited: the next cell is fetched while these models load.
     void Promise.all(
-      [...byModel].map(async ([glb, matrices]) => {
+      [...byModel].map(async ([glb, { name, matrices }]) => {
         let template = templates.get(glb);
         if (!template) {
           template = queued(() => loadGlb(glb, []).then(shrink));
@@ -310,11 +446,15 @@ export function mountWorld(
           if (!(geometry instanceof THREE.BufferGeometry)) return;
           const materials = Array.isArray(material) ? material : [material];
           if (!materials.every((item): item is THREE.Material => item instanceof THREE.Material)) return;
+          const drawn = materials.map((item) => materialFor(item, place.detail));
           const instanced = new THREE.InstancedMesh(
             geometry,
-            Array.isArray(material) ? materials : materials[0],
+            Array.isArray(material) ? drawn : drawn[0],
             placements.length,
           );
+          instanced.userData['name'] = name;
+          instanced.userData['detail'] = place.detail;
+          instanced.userData['placed'] = placements;
           const local = object.matrixWorld;
           placements.forEach((placement, index) => {
             instanced.setMatrixAt(index, new THREE.Matrix4().multiplyMatrices(placement, local));
@@ -350,48 +490,94 @@ export function mountWorld(
   /** Fetches the nearest missing cell, one at a time; drops the far ones. */
   async function stream() {
     if (fetching || gone()) return;
-    const column = Math.floor(camera.position.x / CELL);
-    const row = Math.floor(-camera.position.z / CELL);
-    const wanted: [number, number, number][] = [];
-    for (let dx = -rings; dx <= rings; dx++) {
-      for (let dy = -rings; dy <= rings; dy++) wanted.push([column + dx, row + dy, dx * dx + dy * dy]);
+    const levels = [{ detail: 'high' as Detail, size: CELL, rings }, ...(farShown ? FAR_CELLS : [])];
+    // What is near first, then the stand-ins, each level from the camera outwards.
+    const wanted: Place[] = [];
+    for (const level of levels) {
+      const column = Math.floor(camera.position.x / level.size);
+      const row = Math.floor(-camera.position.z / level.size);
+      const squares: (Place & { away: number })[] = [];
+      for (let dx = -level.rings; dx <= level.rings; dx++) {
+        for (let dy = -level.rings; dy <= level.rings; dy++) {
+          squares.push({
+            column: column + dx,
+            row: row + dy,
+            size: level.size,
+            detail: level.detail,
+            away: dx * dx + dy * dy,
+          });
+        }
+      }
+      wanted.push(...squares.sort((a, b) => a.away - b.away));
     }
     for (const [key, value] of cells) {
-      const [c, r] = key.split(',').map(Number);
-      if (c === undefined || r === undefined) continue;
-      if (Math.abs(c - column) > rings + 1 || Math.abs(r - row) > rings + 1) {
-        if (value !== 'loading') scene.remove(value);
-        cells.delete(key);
-      }
+      const place = places.get(key);
+      const level = place && levels.find((item) => item.detail === place.detail);
+      const gone2 =
+        !place ||
+        !level ||
+        Math.abs(place.column - Math.floor(camera.position.x / place.size)) > level.rings + 1 ||
+        Math.abs(place.row - Math.floor(-camera.position.z / place.size)) > level.rings + 1;
+      if (!gone2) continue;
+      if (value !== 'loading') scene.remove(value);
+      cells.delete(key);
+      places.delete(key);
+      hideLoaded();
     }
-    const next = wanted.sort((a, b) => a[2] - b[2]).find(([c, r]) => !cells.has(`${c},${r}`));
+    const now = performance.now();
+    const next = wanted.find((place) => !cells.has(keyOf(place)) && (retryAt.get(keyOf(place)) ?? 0) < now);
     if (!next) return;
-    const key = `${next[0]},${next[1]}`;
+    const key = keyOf(next);
     cells.set(key, 'loading');
-    fetching = key;
+    places.set(key, next);
+    fetching = `${next.column}, ${next.row}${next.detail === 'high' ? '' : ` (${next.detail})`}`;
     try {
-      await buildCell(key, next[0], next[1]);
+      await buildCell(key, next);
       error = null;
     } catch (failure) {
       error = String(failure);
       cells.delete(key);
+      places.delete(key);
+      // Not again at once: the cells after it get their turn.
+      retryAt.set(key, performance.now() + 30_000);
     } finally {
       fetching = null;
     }
   }
-  /** The extent of the loaded cells, where the points give way to the models. */
+  /** The extent of the loaded cells, where what is coarser gives way to them. */
   function hideLoaded() {
-    const keys = [...cells].filter(([, value]) => value !== 'loading').map(([key]) => key.split(',').map(Number));
-    if (keys.length === 0) {
-      hidden.min.set(1, 1);
-      hidden.max.set(0, 0);
-      return;
+    const shown = [...cells]
+      .filter(([, value]) => value !== 'loading')
+      .flatMap(([key]) => {
+        const place = places.get(key);
+        return place ? [place] : [];
+      });
+    const cover = (extent: Extent, list: Place[]) => {
+      if (list.length === 0) {
+        extent.min.set(1, 1);
+        extent.max.set(0, 0);
+        return;
+      }
+      // three.js x is RAGE x; three.js z is minus RAGE y.
+      extent.min.set(
+        Math.min(...list.map((place) => place.column * place.size)),
+        Math.min(...list.map((place) => -(place.row + 1) * place.size)),
+      );
+      extent.max.set(
+        Math.max(...list.map((place) => (place.column + 1) * place.size)),
+        Math.max(...list.map((place) => -place.row * place.size)),
+      );
+    };
+    for (const detail of ['high', 'low', 'far'] as const) {
+      cover(
+        covered[detail],
+        shown.filter((place) => place.detail === detail),
+      );
     }
-    const columns = keys.map(([column]) => column ?? 0);
-    const rows = keys.map(([, row]) => row ?? 0);
-    // three.js x is RAGE x; three.js z is minus RAGE y.
-    hidden.min.set(Math.min(...columns) * CELL, -(Math.max(...rows) + 1) * CELL);
-    hidden.max.set((Math.max(...columns) + 1) * CELL, -Math.min(...rows) * CELL);
+    cover(
+      coveredByAny,
+      shown.filter((place) => place.detail !== 'far'),
+    );
   }
 
   const streamer = window.setInterval(() => void stream(), 300);
@@ -440,7 +626,7 @@ export function mountWorld(
         heading,
         fps,
         loaded,
-        waiting: (rings * 2 + 1) ** 2 - loaded,
+        waiting: [...cells.values()].filter((value) => value === 'loading').length,
         fetching,
         error,
       });
@@ -451,7 +637,24 @@ export function mountWorld(
   return {
     setTime,
     setWater(shown) {
-      water.visible = shown;
+      waterShown = shown;
+      water.visible = shown && scene.overrideMaterial === null;
+    },
+    setMode,
+    setWeather,
+    setFar(shown) {
+      farShown = shown;
+    },
+    view: () => ({
+      x: camera.position.x,
+      y: -camera.position.z,
+      z: camera.position.y,
+      yaw: camera.rotation.y,
+      pitch: camera.rotation.x,
+    }),
+    capturable: {
+      canvas: renderer.domElement,
+      picture: () => pictureOf(renderer.domElement, () => renderer.render(scene, camera)),
     },
     setSpeed(next) {
       speed = next;
@@ -469,6 +672,10 @@ export function mountWorld(
       window.removeEventListener('keyup', onKeyUp);
       cloudGeometry.dispose();
       cloudMaterial.dispose();
+      for (const material of standIns.values()) material.dispose();
+      clay.dispose();
+      wire.dispose();
+      marker.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     },

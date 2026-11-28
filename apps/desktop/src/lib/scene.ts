@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
+import { type Capturable, pictureOf } from './capture';
+
 export type ModelStats = {
   meshes: number;
   triangles: number;
@@ -39,6 +41,8 @@ export type SceneHandle = {
    * their tracks drive the joints of the same name. Resolves to the new animation list.
    */
   loadAnimations: (glbPath: string) => Promise<{ name: string; duration: number }[]>;
+  /** What captures of this view are made from. */
+  capturable: Capturable;
   /** The materials on screen, read from the model itself (for exports that carry no material description). */
   materials: () => SceneMaterial[];
 };
@@ -451,6 +455,10 @@ export function mountScene(
 
   return {
     frame,
+    capturable: {
+      canvas: renderer.domElement,
+      picture: () => pictureOf(renderer.domElement, () => renderer.render(scene, camera)),
+    },
     setMode(next) {
       mode = next;
       apply();

@@ -3,10 +3,10 @@
 //!
 //! Map files are self-describing meta resources (`0x7a`) that `sixng_core::meta7a::map_file` decodes into entities
 //! (archetype hash, position in RAGE world space, Z-up, metres). Interior contents sit in other files, in interior
-//! space, and are not read here. The index is compact (16 bytes an entity: x, y, z, model) and kept in
-//! `<work>/index/map.<levels.rpf state>.bin` with the model names beside it, then in memory.
+//! space: they are only noted as placed somewhere. The index is compact (16 bytes an entity: x, y, z, model) and kept in
+//! `<work>/index/map4.<levels.rpf state>.bin`, with the rest (names, interiors, roads, lights) beside it, then in memory.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -16,7 +16,9 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sixng_core::classify::Kind;
 use sixng_core::export::Workspace;
+use sixng_core::meta7a::{self, Meta};
 use sixng_core::resource::Resource;
+use sixng_core::{batches, lights, paths};
 
 use crate::model::VEHICLE_MODELS;
 use crate::{ScanPhase, scan_archive};
@@ -35,6 +37,28 @@ pub struct MapIndex {
     /// Each map file with entities: its offset in `levels.rpf` and the extent of its entities, to read again the files
     /// of one area.
     pub regions: Vec<Region>,
+    /// Roads and paths: 28 bytes a segment (see [`Segment`]).
+    pub roads: Vec<Segment>,
+    /// Lights placed outdoors: 16 bytes each (see [`LightPoint`]).
+    pub lights: Vec<LightPoint>,
+    /// Models placed otherwise: inside interiors, or in batches of copies. By hash of their name.
+    pub placed_otherwise: HashSet<u32>,
+}
+
+/// A stretch between two path nodes: its ends, then the road class (low byte), lanes each way (two bytes) and flags
+/// (bit 0: a boat path).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Segment {
+    pub from: [f32; 3],
+    pub to: [f32; 3],
+    pub kind: u32,
+}
+
+/// A light: where it is, and its colour (`0xRRGGBB`, bit 24: only lit at night).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LightPoint {
+    pub position: [f32; 3],
+    pub colour: u32,
 }
 
 /// A map file and the extent of its entities: `[min x, min y, max x, max y]`, metres.
@@ -52,6 +76,12 @@ pub struct Interior {
     pub name: String,
     /// RAGE world space, metres.
     pub position: [f32; 3],
+    /// Its turn as a glTF (Y-up) quaternion x, y, z, w.
+    pub rotation: [f32; 4],
+    /// Hash of its archetype.
+    pub archetype: u32,
+    /// The map file its definition is in (an offset in `levels.rpf`).
+    pub definition: Option<u64>,
     /// From its definition, when found: rooms, entities and entity sets (optional states: a shop open or closed…).
     pub rooms: usize,
     pub entities: usize,
@@ -103,7 +133,31 @@ impl MapIndex {
         bytes
     }
 
-    fn from_points(models: Vec<String>, interiors: Vec<Interior>, regions: Vec<Region>, bytes: &[u8]) -> Self {
+    /// The roads as little-endian bytes, 28 each: both ends as f32, then the kind as u32.
+    pub fn road_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(self.roads.len() * 28);
+        for road in &self.roads {
+            for value in road.from.iter().chain(&road.to) {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            bytes.extend_from_slice(&road.kind.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// The lights as little-endian bytes, 16 each: x, y, z as f32, then the colour as u32.
+    pub fn light_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(self.lights.len() * 16);
+        for light in &self.lights {
+            for value in light.position {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            bytes.extend_from_slice(&light.colour.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn from_points(rest: Rest, bytes: &[u8]) -> Self {
         let entities = bytes
             .as_chunks::<16>()
             .0
@@ -115,21 +169,217 @@ impl MapIndex {
             })
             .collect();
         Self {
-            models,
             entities,
-            files: regions.len(),
-            interiors,
-            regions,
+            files: rest.regions.len(),
+            models: rest.models,
+            interiors: rest.interiors,
+            regions: rest.regions,
+            roads: rest.roads,
+            lights: rest.lights,
+            placed_otherwise: rest.placed_otherwise,
         }
     }
 }
 
-/// One entity as a map file places it: position, archetype hash, model name when known.
-type Placed = ([f32; 3], u32, Option<String>);
+/// Everything of a [`MapIndex`] but its entities, as it is cached.
+#[derive(Serialize, Deserialize)]
+struct Rest {
+    models: Vec<String>,
+    interiors: Vec<Interior>,
+    regions: Vec<Region>,
+    roads: Vec<Segment>,
+    lights: Vec<LightPoint>,
+    placed_otherwise: HashSet<u32>,
+}
 
-/// What one meta resource holds for the map: placed entities, interior instances (position, archetype) and interior
-/// definitions (name hash, rooms, entities, sets).
-type Read = (u64, Vec<Placed>, Vec<([f32; 3], u32)>, Vec<(u32, usize, usize, usize)>);
+/// One entity as a map file places it.
+struct Placed {
+    position: [f32; 3],
+    /// Its turn in RAGE world space, and its scale (across, up).
+    rotation: [f32; 4],
+    scale: [f32; 2],
+    archetype: u32,
+    name: Option<String>,
+}
+
+/// An interior's definition: its name's hash, how many rooms, entities and sets it has.
+struct Definition {
+    name: u32,
+    rooms: usize,
+    entities: usize,
+    sets: usize,
+}
+
+/// A light of a model: where in the model, and its colour.
+type LocalLight = ([f32; 3], u32);
+
+/// What one meta resource holds for the map.
+#[derive(Default)]
+struct Read {
+    offset: u64,
+    /// Entities in world space.
+    placed: Vec<Placed>,
+    /// Models placed in interiors or in batches.
+    otherwise: HashSet<u32>,
+    /// Interiors placed: position, glTF turn, archetype.
+    instances: Vec<([f32; 3], [f32; 4], u32)>,
+    definitions: Vec<Definition>,
+    nodes: Vec<paths::Node>,
+    links: Vec<Vec<u8>>,
+    /// Lights of a model (by its name's hash), and of one entity of this file (an index into `placed`).
+    model_lights: Vec<(u32, Vec<LocalLight>)>,
+    entity_lights: Vec<(usize, Vec<LocalLight>)>,
+}
+
+impl Read {
+    fn is_empty(&self) -> bool {
+        self.placed.is_empty()
+            && self.otherwise.is_empty()
+            && self.instances.is_empty()
+            && self.definitions.is_empty()
+            && self.nodes.is_empty()
+            && self.links.is_empty()
+            && self.model_lights.is_empty()
+    }
+}
+
+fn local_lights(set: &lights::LightSet) -> Vec<LocalLight> {
+    set.lights
+        .iter()
+        .map(|light| {
+            let colour = u32::from_str_radix(&light.colour, 16).unwrap_or(0x00FF_FFFF);
+            (light.position, colour | (u32::from(light.night_only) << 24))
+        })
+        .collect()
+}
+
+/// Reads one meta resource; `names` gives archetypes their model names.
+fn read(path: &Path, entry: &sixng_core::scan::Entry, names: &HashMap<u32, (String, String)>) -> Option<Read> {
+    let resource = Resource::load_sys(path, entry).ok()?;
+    let meta = Meta::parse(&resource)?;
+    let mut out = Read {
+        offset: entry.off,
+        ..Read::default()
+    };
+    let definitions = meta7a::mlos(&meta);
+    // An interior's own entities stand in its space, around the origin: not in the world.
+    let indoor: HashSet<usize> = definitions
+        .iter()
+        .flat_map(|mlo| mlo.entities.iter().chain(&mlo.set_entities).copied())
+        .collect();
+    // What an entity of the file became: its place among `placed`, when it has one.
+    let mut slots: HashMap<usize, usize> = HashMap::new();
+    if let Some(file) = meta7a::map_file(&resource, names) {
+        for (index, entity) in file.entities.into_iter().enumerate() {
+            if indoor.contains(&index) {
+                out.otherwise.insert(entity.archetype);
+                continue;
+            }
+            slots.insert(index, out.placed.len());
+            out.placed.push(Placed {
+                position: entity.position,
+                rotation: entity.rotation_world,
+                scale: [entity.scale_xy, entity.scale_z],
+                archetype: entity.archetype,
+                name: entity.name,
+            });
+        }
+    }
+    out.instances = meta7a::mlo_instances(&meta)
+        .into_iter()
+        .map(|instance| (instance.position, instance.gltf.rotation, instance.archetype))
+        .collect();
+    out.definitions = definitions
+        .iter()
+        .map(|mlo| Definition {
+            name: mlo.name,
+            rooms: mlo.rooms.len(),
+            entities: mlo.entities.len(),
+            sets: mlo.sets.len(),
+        })
+        .collect();
+    out.otherwise.extend(
+        batches::prop_batches(&resource, &meta)
+            .iter()
+            .map(|batch| batch.archetype),
+    );
+    if meta.structs.contains_key(&paths::NODE) {
+        out.nodes = paths::nodes(&resource);
+    }
+    if meta.structs.contains_key(&paths::LINK) {
+        out.links = paths::link_records(&resource);
+    }
+    for set in lights::light_sets(&resource) {
+        let local = local_lights(&set);
+        match set.entity_index.and_then(|index| slots.get(&index)) {
+            Some(&slot) => out.entity_lights.push((slot, local)),
+            None if set.entity_index.is_none() => out.model_lights.push((set.archetype, local)),
+            // Lights of an interior's entity.
+            None => {}
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The road graph: the biggest node list and the biggest link list are the world's.
+fn roads(reads: &[Read]) -> Vec<Segment> {
+    let nodes = reads.iter().map(|read| &read.nodes).max_by_key(|nodes| nodes.len());
+    let links = reads.iter().map(|read| &read.links).max_by_key(|links| links.len());
+    let (Some(nodes), Some(links)) = (nodes, links) else {
+        return Vec::new();
+    };
+    let (links, _) = paths::links(nodes, links);
+    let mut seen = HashSet::new();
+    links
+        .iter()
+        // Almost every link has its reverse: one segment for both.
+        .filter(|link| seen.insert((link.from.min(link.to), link.from.max(link.to))))
+        .filter_map(|link| {
+            let (from, to) = (nodes.get(link.from)?, nodes.get(link.to)?);
+            // Boat paths lie on the sea, at 0.3 m.
+            let boat = (from.p[2] - 0.3).abs() < 0.05 && (to.p[2] - 0.3).abs() < 0.05;
+            Some(Segment {
+                from: from.p,
+                to: to.p,
+                kind: u32::from(from.road_class)
+                    | u32::from(link.lanes_to) << 8
+                    | u32::from(link.lanes_from) << 16
+                    | u32::from(boat) << 24,
+            })
+        })
+        .collect()
+}
+
+/// Every light outdoors: of each placed model, and of single entities.
+fn light_points(reads: &[Read]) -> Vec<LightPoint> {
+    let by_model: HashMap<u32, &Vec<LocalLight>> = reads
+        .iter()
+        .flat_map(|read| &read.model_lights)
+        .map(|(model, lights)| (*model, lights))
+        .collect();
+    let place = |entity: &Placed, (at, colour): &LocalLight| {
+        let [across, up] = entity.scale;
+        let turned = lights::rotate(entity.rotation, [at[0] * across, at[1] * across, at[2] * up]);
+        LightPoint {
+            position: [0, 1, 2].map(|axis| entity.position[axis] + turned[axis]),
+            colour: *colour,
+        }
+    };
+    let mut points = Vec::new();
+    for read in reads {
+        for entity in &read.placed {
+            if let Some(lights) = by_model.get(&entity.archetype) {
+                points.extend(lights.iter().map(|light| place(entity, light)));
+            }
+        }
+        for (slot, lights) in &read.entity_lights {
+            if let Some(entity) = read.placed.get(*slot) {
+                points.extend(lights.iter().map(|light| place(entity, light)));
+            }
+        }
+    }
+    points
+}
 
 /// Reads every map file of `levels.rpf` (in parallel; `progress` counts files).
 fn build(game_root: &Path, work_dir: &Path, progress: &(impl Fn(u64, u64) + Sync)) -> Result<MapIndex> {
@@ -144,68 +394,51 @@ fn build(game_root: &Path, work_dir: &Path, progress: &(impl Fn(u64, u64) + Sync
         .collect();
     let total = metas.len() as u64;
     let done = AtomicU64::new(0);
-    let read: Vec<Read> = metas
+    let reads: Vec<Read> = metas
         .par_iter()
         .filter_map(|entry| {
             let count = done.fetch_add(1, Ordering::Relaxed) + 1;
             if count.is_multiple_of(256) || count == total {
                 progress(count, total);
             }
-            let resource = Resource::load_sys(&archive.path, entry).ok()?;
-            let meta = sixng_core::meta7a::Meta::parse(&resource)?;
-            let placed: Vec<Placed> = sixng_core::meta7a::map_file(&resource, &names)
-                .map(|file| {
-                    file.entities
-                        .into_iter()
-                        .map(|entity| (entity.position, entity.archetype, entity.name))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let instances: Vec<([f32; 3], u32)> = sixng_core::meta7a::mlo_instances(&meta)
-                .into_iter()
-                .map(|instance| (instance.position, instance.archetype))
-                .collect();
-            let definitions: Vec<(u32, usize, usize, usize)> = sixng_core::meta7a::mlos(&meta)
-                .into_iter()
-                .map(|mlo| (mlo.name, mlo.rooms.len(), mlo.entities.len(), mlo.sets.len()))
-                .collect();
-            let any = !placed.is_empty() || !instances.is_empty() || !definitions.is_empty();
-            any.then_some((entry.off, placed, instances, definitions))
+            read(&archive.path, entry, &names)
         })
         .collect();
-    let definitions: HashMap<u32, (usize, usize, usize)> = read
+    Ok(assemble(&reads, &names))
+}
+
+/// The index of what the map files hold.
+fn assemble(reads: &[Read], names: &HashMap<u32, (String, String)>) -> MapIndex {
+    let definitions: HashMap<u32, (u64, &Definition)> = reads
         .iter()
-        .flat_map(|(_, _, _, definitions)| definitions)
-        .map(|(name, rooms, entities, sets)| (*name, (*rooms, *entities, *sets)))
+        .flat_map(|read| read.definitions.iter().map(|found| (found.name, (read.offset, found))))
         .collect();
-    let interiors = read
+    let interiors = reads
         .iter()
-        .flat_map(|(_, _, instances, _)| instances)
-        .map(|(position, archetype)| {
+        .flat_map(|read| &read.instances)
+        .map(|(position, rotation, archetype)| {
             let found = definitions.get(archetype);
-            let (rooms, entities, sets) = found.copied().unwrap_or_default();
             Interior {
                 name: names
                     .get(archetype)
                     .map_or_else(|| format!("{archetype:08x}"), |(name, _)| name.clone()),
                 position: *position,
-                rooms,
-                entities,
-                sets,
+                rotation: *rotation,
+                archetype: *archetype,
+                definition: found.map(|(offset, _)| *offset),
+                rooms: found.map_or(0, |(_, definition)| definition.rooms),
+                entities: found.map_or(0, |(_, definition)| definition.entities),
+                sets: found.map_or(0, |(_, definition)| definition.sets),
                 defined: found.is_some(),
             }
         })
         .collect();
-    let files: Vec<(u64, &Vec<Placed>)> = read
+    let files: Vec<&Read> = reads.iter().filter(|read| !read.placed.is_empty()).collect();
+    let regions: Vec<Region> = files
         .iter()
-        .map(|(offset, placed, ..)| (*offset, placed))
-        .filter(|(_, placed)| !placed.is_empty())
-        .collect();
-    let regions = files
-        .iter()
-        .map(|(offset, placed)| {
+        .map(|file| {
             let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
-            for (position, ..) in placed.iter() {
+            for Placed { position, .. } in &file.placed {
                 bounds = [
                     bounds[0].min(position[0]),
                     bounds[1].min(position[1]),
@@ -214,7 +447,7 @@ fn build(game_root: &Path, work_dir: &Path, progress: &(impl Fn(u64, u64) + Sync
                 ];
             }
             Region {
-                offset: *offset,
+                offset: file.offset,
                 bounds,
             }
         })
@@ -222,20 +455,24 @@ fn build(game_root: &Path, work_dir: &Path, progress: &(impl Fn(u64, u64) + Sync
     let mut models: Vec<String> = Vec::new();
     let mut by_hash: HashMap<u32, u32> = HashMap::new();
     let mut entities = Vec::new();
-    for (position, archetype, name) in files.iter().flat_map(|(_, placed)| placed.iter()) {
-        let model = *by_hash.entry(*archetype).or_insert_with(|| {
-            models.push(name.clone().unwrap_or_else(|| format!("{archetype:08x}")));
+    for placed in files.iter().flat_map(|file| &file.placed) {
+        let archetype = placed.archetype;
+        let model = *by_hash.entry(archetype).or_insert_with(|| {
+            models.push(placed.name.clone().unwrap_or_else(|| format!("{archetype:08x}")));
             (models.len() - 1) as u32
         });
-        entities.push((*position, model));
+        entities.push((placed.position, model));
     }
-    Ok(MapIndex {
+    MapIndex {
         models,
         entities,
-        files: files.len(),
+        files: regions.len(),
         interiors,
         regions,
-    })
+        roads: roads(reads),
+        lights: light_points(reads),
+        placed_otherwise: reads.iter().flat_map(|read| read.otherwise.iter().copied()).collect(),
+    }
 }
 
 type Loaded = (String, Arc<MapIndex>);
@@ -262,16 +499,16 @@ pub fn map_index(
     {
         return Ok(Arc::clone(index));
     }
-    // `map3`: the index with interiors and regions.
-    let points = workspace.index_dir().join(format!("map3.{state}.bin"));
-    let names = workspace.index_dir().join(format!("map3.{state}.json"));
+    // `map4`: the index with interiors, regions, roads and lights.
+    let points = workspace.index_dir().join(format!("map4.{state}.bin"));
+    let names = workspace.index_dir().join(format!("map4.{state}.json"));
     let cached = std::fs::read(&points).ok().zip(
         std::fs::read(&names)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<(Vec<String>, Vec<Interior>, Vec<Region>)>(&bytes).ok()),
+            .and_then(|bytes| serde_json::from_slice::<Rest>(&bytes).ok()),
     );
     let index = match cached {
-        Some((bytes, (models, interiors, regions))) => MapIndex::from_points(models, interiors, regions, &bytes),
+        Some((bytes, rest)) => MapIndex::from_points(rest, &bytes),
         None => {
             let index = build(game_root, work_dir, &progress)?;
             // Only the current state's index is kept.
@@ -284,7 +521,14 @@ pub fn map_index(
             std::fs::write(&points, index.points()).context("writing the map index")?;
             std::fs::write(
                 &names,
-                serde_json::to_vec(&(&index.models, &index.interiors, &index.regions))?,
+                serde_json::to_vec(&Rest {
+                    models: index.models.clone(),
+                    interiors: index.interiors.clone(),
+                    regions: index.regions.clone(),
+                    roads: index.roads.clone(),
+                    lights: index.lights.clone(),
+                    placed_otherwise: index.placed_otherwise.clone(),
+                })?,
             )?;
             index
         }
@@ -306,12 +550,90 @@ mod tests {
             files: 0,
             interiors: Vec::new(),
             regions: Vec::new(),
+            roads: vec![Segment {
+                from: [0.0; 3],
+                to: [1.0, 2.0, 3.0],
+                kind: 7,
+            }],
+            lights: vec![LightPoint {
+                position: [1.0; 3],
+                colour: 0x00FF_8026,
+            }],
+            placed_otherwise: HashSet::new(),
         };
         let bytes = index.points();
         assert_eq!(bytes.len(), 32);
-        let back = MapIndex::from_points(index.models.clone(), Vec::new(), Vec::new(), &bytes);
+        assert_eq!((index.road_bytes().len(), index.light_bytes().len()), (28, 16));
+        let rest = Rest {
+            models: index.models.clone(),
+            interiors: Vec::new(),
+            regions: Vec::new(),
+            roads: Vec::new(),
+            lights: Vec::new(),
+            placed_otherwise: HashSet::new(),
+        };
+        let back = MapIndex::from_points(rest, &bytes);
         assert_eq!(back.entities, index.entities);
         assert_eq!(index.summary().bounds, [-100.0, -2.0, 1.5, 250.0]);
+    }
+
+    fn entity(position: [f32; 3], archetype: u32) -> Placed {
+        Placed {
+            position,
+            // A quarter turn about the vertical: +X goes to +Y.
+            rotation: [
+                0.0,
+                0.0,
+                std::f32::consts::FRAC_1_SQRT_2,
+                std::f32::consts::FRAC_1_SQRT_2,
+            ],
+            scale: [2.0, 1.0],
+            archetype,
+            name: None,
+        }
+    }
+
+    #[test]
+    fn lights_turn_and_scale_with_what_carries_them() {
+        let reads = [Read {
+            offset: 1,
+            placed: vec![entity([10.0, 20.0, 0.0], 5), entity([0.0; 3], 6)],
+            model_lights: vec![(5, vec![([1.0, 0.0, 3.0], 0xAABBCC)])],
+            entity_lights: vec![(1, vec![([0.0, 0.0, 1.0], 0x010203)])],
+            ..Read::default()
+        }];
+        let points = light_points(&reads);
+        assert_eq!(points.len(), 2);
+        let [x, y, z] = points[0].position;
+        assert!((x - 10.0).abs() < 1e-4 && (y - 22.0).abs() < 1e-4 && (z - 3.0).abs() < 1e-4);
+        assert_eq!(points[1].colour, 0x010203);
+    }
+
+    #[test]
+    fn interiors_point_at_their_definition() {
+        let reads = [
+            Read {
+                offset: 1,
+                instances: vec![([1.0; 3], [0.0, 0.0, 0.0, 1.0], 7), ([2.0; 3], [0.0; 4], 8)],
+                ..Read::default()
+            },
+            Read {
+                offset: 2,
+                definitions: vec![Definition {
+                    name: 7,
+                    rooms: 3,
+                    entities: 40,
+                    sets: 1,
+                }],
+                otherwise: HashSet::from([99]),
+                ..Read::default()
+            },
+        ];
+        let index = assemble(&reads, &HashMap::new());
+        assert_eq!(index.interiors[0].definition, Some(2));
+        assert_eq!(index.interiors[0].rooms, 3);
+        assert!(!index.interiors[1].defined);
+        assert!(index.placed_otherwise.contains(&99));
     }
 
     #[test]

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sixng_core::export::{Workspace, export_many};
 use sixng_core::resource::Resource;
 
@@ -94,10 +94,46 @@ fn model_names(workspace: &Workspace, state: &str) -> Arc<Names> {
     names
 }
 
-/// Whether an entity is drawn up close: high detail, and not a proxy.
-fn close_up(entity: &sixng_core::meta7a::Entity) -> bool {
-    let level = entity.lod["level"].as_str().unwrap_or("unknown");
-    entity.render != Some(false) && matches!(level, "HD" | "ORPHAN_HD" | "unknown")
+/// The detail of what a cell holds: the game draws each place at one of several, by distance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Detail {
+    /// Up close.
+    High,
+    /// The stand-ins seen from a few hundred metres.
+    Low,
+    /// The stand-ins seen from kilometres.
+    Far,
+}
+
+/// A square of the world: its place in a grid of squares `size` metres a side, and the detail wanted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CellAt {
+    pub column: i32,
+    pub row: i32,
+    pub size: f32,
+    pub detail: Detail,
+}
+
+impl Detail {
+    fn folder(self) -> &'static str {
+        match self {
+            Self::High => "",
+            Self::Low => "low_",
+            Self::Far => "far_",
+        }
+    }
+
+    /// Whether an entity is drawn at this detail, and is not a proxy.
+    fn shows(self, entity: &sixng_core::meta7a::Entity) -> bool {
+        let level = entity.lod["level"].as_str().unwrap_or("unknown");
+        entity.render != Some(false)
+            && match self {
+                Self::High => matches!(level, "HD" | "ORPHAN_HD" | "unknown"),
+                Self::Low => matches!(level, "LOD"),
+                Self::Far => matches!(level, "SLOD2" | "SLOD3"),
+            }
+    }
 }
 
 /// The GLB of each resource of `archive` at `offsets`, exporting the ones not exported yet in one batch
@@ -168,13 +204,24 @@ fn model_glbs(
 /// One entity kept for an area or a cell: its sort key (a distance), model offset, name and glTF transform.
 type Kept = (f32, u64, String, sixng_core::meta7a::GltfTransform);
 
-/// The high-detail entities of the map files whose extent meets `bounds` (`[min x, min y, max x, max y]`, RAGE world
+/// Where the model of an entity is in `levels.rpf`, when it is there.
+fn model_offset(entity: &sixng_core::meta7a::Entity) -> Option<u64> {
+    let hex = entity
+        .model_id
+        .as_deref()?
+        .strip_prefix(MAP_ARCHIVE)?
+        .strip_prefix('@')?;
+    u64::from_str_radix(hex.trim_start_matches("0x"), 16).ok()
+}
+
+/// The entities of the map files whose extent meets `bounds` (`[min x, min y, max x, max y]`, RAGE world
 /// space) that `keep` accepts (given a position, it returns their sort key), sorted by that key; and how many had no
 /// model.
 fn gather(
     game_root: &Path,
     work_dir: &Path,
     bounds: [f32; 4],
+    detail: Detail,
     keep: impl Fn([f32; 3]) -> Option<f32>,
 ) -> Result<(Vec<Kept>, usize)> {
     let index = map_index(game_root, work_dir, |_, _, _| {}, |_, _| {})?;
@@ -185,7 +232,6 @@ fn gather(
     let meets = |region: &[f32; 4]| {
         region[0] <= bounds[2] && bounds[0] <= region[2] && region[1] <= bounds[3] && bounds[1] <= region[3]
     };
-    let prefix = format!("{MAP_ARCHIVE}@");
     let mut found: Vec<Kept> = Vec::new();
     let mut missing = 0;
     for region in index.regions.iter().filter(|region| meets(&region.bounds)) {
@@ -201,18 +247,13 @@ fn gather(
         for entity in file.entities {
             // Entities left at the origin are not placed in the world (unplaced templates).
             let unplaced = entity.position[0].abs() < 1.0 && entity.position[1].abs() < 1.0;
-            if unplaced || !close_up(&entity) {
+            if unplaced || !detail.shows(&entity) {
                 continue;
             }
             let Some(key) = keep(entity.position) else {
                 continue;
             };
-            let offset = entity
-                .model_id
-                .as_deref()
-                .and_then(|id| id.strip_prefix(&prefix))
-                .and_then(|hex| u64::from_str_radix(hex.trim_start_matches("0x"), 16).ok());
-            match offset {
+            match model_offset(&entity) {
                 Some(offset) => found.push((
                     key,
                     offset,
@@ -255,18 +296,22 @@ pub struct Cell {
 pub fn map_cell(
     game_root: &Path,
     work_dir: &Path,
-    column: i32,
-    row: i32,
-    size: f32,
+    at: CellAt,
     max_models: usize,
     progress: impl Fn(u64, u64) + Send + Sync + 'static,
 ) -> Result<Cell> {
+    let CellAt {
+        column,
+        row,
+        size,
+        detail,
+    } = at;
     let workspace = Workspace::new(game_root, work_dir);
     let scan = crate::index_cache::load(&workspace.index_dir(), MAP_ARCHIVE)?;
     let folder = work_dir
         .join("cells")
         .join(format!("{}_{}", scan.size, scan.mtime))
-        .join(format!("{size:.0}"));
+        .join(format!("{}{size:.0}", detail.folder()));
     let manifest = folder.join(format!("{column}_{row}.weapon.json"));
     let cached = std::fs::read(&manifest)
         .ok()
@@ -279,7 +324,7 @@ pub fn map_cell(
         });
     }
     let (x0, y0) = (column as f32 * size, row as f32 * size);
-    let (found, _) = gather(game_root, work_dir, [x0, y0, x0 + size, y0 + size], |at| {
+    let (found, _) = gather(game_root, work_dir, [x0, y0, x0 + size, y0 + size], detail, |at| {
         (x0 <= at[0] && at[0] < x0 + size && y0 <= at[1] && at[1] < y0 + size).then_some(0.0)
     })?;
     let kept = first_models(&found, max_models);
@@ -324,7 +369,7 @@ pub fn map_area(
     progress: impl Fn(u64, u64) + Send + Sync + 'static,
 ) -> Result<Area> {
     let bounds = [x - radius, y - radius, x + radius, y + radius];
-    let (found, mut missing) = gather(game_root, work_dir, bounds, |at| {
+    let (found, mut missing) = gather(game_root, work_dir, bounds, Detail::High, |at| {
         let distance = (at[0] - x).hypot(at[1] - y);
         (distance <= radius).then_some(distance)
     })?;
@@ -377,6 +422,139 @@ pub fn map_area(
         entities,
         models: kept.len(),
         missing,
+    })
+}
+
+/// A part of an interior: a room or an entity set, and how many entities it holds.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Part {
+    /// Its name, or its hash when no name is known.
+    pub name: String,
+    pub entities: usize,
+}
+
+/// An interior put together in 3D, in its own space.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InteriorScene {
+    pub manifest: PathBuf,
+    pub entities: usize,
+    pub models: usize,
+    /// Entities left out: no model found, or a model that did not export.
+    pub missing: usize,
+    pub rooms: Vec<Part>,
+    /// Its optional states, in order: the ones asked for are in the scene.
+    pub sets: Vec<Part>,
+}
+
+/// What a hash names, or the hash.
+fn named(game_root: &Path, work_dir: &Path, hash: u32) -> String {
+    crate::names::lookup(game_root, work_dir, hash)
+        .into_iter()
+        .next()
+        .map_or_else(|| format!("{hash:08x}"), |found| found.name)
+}
+
+/// The interior `archetype` defined in the map file at `definition`, with the entity sets `sets` (indices), as an
+/// assembly manifest. At most `max_models` distinct models.
+pub fn interior_scene(
+    game_root: &Path,
+    work_dir: &Path,
+    definition: u64,
+    archetype: u32,
+    sets: &[usize],
+    max_models: usize,
+    progress: impl Fn(u64, u64) + Send + Sync + 'static,
+) -> Result<InteriorScene> {
+    let workspace = Workspace::new(game_root, work_dir);
+    let archive = workspace.resolve(MAP_ARCHIVE)?;
+    let scan = crate::index_cache::load(&workspace.index_dir(), MAP_ARCHIVE)?;
+    let state = format!("{}_{}", scan.size, scan.mtime);
+    let names = model_names(&workspace, &state);
+    let entry = scan
+        .entries
+        .iter()
+        .find(|entry| entry.off == definition)
+        .with_context(|| format!("no map file at {definition:#x}"))?;
+    let resource = Resource::load_sys(&archive.path, entry)?;
+    let meta = sixng_core::meta7a::Meta::parse(&resource).context("this map file does not parse")?;
+    let mlo = sixng_core::meta7a::mlos(&meta)
+        .into_iter()
+        .find(|mlo| mlo.name == archetype)
+        .with_context(|| format!("no interior {archetype:08x} in the map file at {definition:#x}"))?;
+    let file = sixng_core::meta7a::map_file(&resource, &names).context("this map file holds no entity")?;
+    let chosen = sets
+        .iter()
+        .filter_map(|index| mlo.sets.get(*index))
+        .flat_map(|(_, entities)| entities);
+    let optional: HashSet<usize> = mlo.set_entities.iter().copied().collect();
+    let shown = mlo
+        .entities
+        .iter()
+        .filter(|index| !optional.contains(index))
+        .chain(chosen);
+    let mut found: Vec<Kept> = Vec::new();
+    let mut missing = 0;
+    let mut seen = HashSet::new();
+    for index in shown {
+        let Some(entity) = file.entities.get(*index).filter(|_| seen.insert(*index)) else {
+            continue;
+        };
+        if !Detail::High.shows(entity) {
+            continue;
+        }
+        match model_offset(entity) {
+            Some(offset) => found.push((
+                0.0,
+                offset,
+                entity.name.clone().unwrap_or_default(),
+                entity.gltf.clone(),
+            )),
+            None => missing += 1,
+        }
+    }
+    let kept = first_models(&found, max_models);
+    let glbs = model_glbs(&workspace, game_root, work_dir, &kept, progress)?;
+    let mut models = Vec::new();
+    for (_, offset, name, transform) in &found {
+        match glbs.get(offset) {
+            Some(glb) => models.push(Placed {
+                name: name.clone(),
+                glb: glb.clone(),
+                matrix: compose(transform.translation, transform.rotation, transform.scale),
+            }),
+            None => missing += 1,
+        }
+    }
+    let entities = models.len();
+    let mut chosen = sets.to_vec();
+    chosen.sort_unstable();
+    let suffix: String = chosen.iter().map(|index| format!("_{index}")).collect();
+    let manifest = work_dir
+        .join("areas")
+        .join(&state)
+        .join(format!("interior_{archetype:08x}{suffix}.weapon.json"));
+    std::fs::create_dir_all(manifest.parent().context("interior path has no folder")?)?;
+    std::fs::write(
+        &manifest,
+        serde_json::to_vec(&Manifest {
+            kind: "openvi.assembly",
+            name: format!("interior {archetype:08x}"),
+            models,
+        })?,
+    )?;
+    let part = |(hash, list): &(u32, Vec<usize>)| Part {
+        name: named(game_root, work_dir, *hash),
+        entities: list.len(),
+    };
+    Ok(InteriorScene {
+        manifest,
+        entities,
+        models: kept.len(),
+        missing,
+        rooms: mlo.rooms.iter().map(part).collect(),
+        sets: mlo.sets.iter().map(part).collect(),
     })
 }
 

@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
-use openvi_formats::area::{Area, Cell, map_area, map_cell};
+use openvi_formats::area::{Area, Cell, CellAt, Detail, InteriorScene, interior_scene, map_area, map_cell};
+use openvi_formats::ground::{self, Grid, Ground};
 use openvi_formats::map::{Interior, MAP_ARCHIVE, MapSummary, map_index};
 use serde::Serialize;
 use tauri::AppHandle;
@@ -11,6 +12,7 @@ use tauri::ipc::Response;
 
 use crate::catalog::scan_all;
 use crate::index;
+use crate::job;
 use crate::progress::Reporter;
 
 /// The map index's summary, its model names (an entity's model is an index into them) and the interiors it places.
@@ -70,6 +72,82 @@ pub async fn map_points(app: AppHandle, root: PathBuf) -> Result<Response, Strin
     .await
 }
 
+/// The map's roads as bytes, 28 a segment: both ends (x, y, z as f32, metres) and the kind (u32: class, lanes, boats).
+#[tauri::command]
+pub async fn map_roads(app: AppHandle, root: PathBuf) -> Result<Response, String> {
+    job::run(app, root, |job| {
+        Ok(map_index(&job.root, &job.work, |_, _, _| {}, |_, _| {})?.road_bytes())
+    })
+    .await
+    .map(Response::new)
+}
+
+/// The map's lights as bytes, 16 each: x, y, z (f32, metres) and the colour (u32: `0xRRGGBB`, bit 24 night only).
+#[tauri::command]
+pub async fn map_lights(app: AppHandle, root: PathBuf) -> Result<Response, String> {
+    job::run(app, root, |job| {
+        Ok(map_index(&job.root, &job.work, |_, _, _| {}, |_, _| {})?.light_bytes())
+    })
+    .await
+    .map(Response::new)
+}
+
+/// Where the world's height map lies.
+#[tauri::command]
+pub async fn map_ground(app: AppHandle, root: PathBuf) -> Result<Ground, String> {
+    job::run(app, root, |job| {
+        job.scan(&[ground::HEIGHT_ARCHIVE])?;
+        ground::ground(&job.root, &job.work)
+    })
+    .await
+}
+
+/// The height map lit from the side, as a PNG, north up.
+#[tauri::command]
+pub async fn map_ground_image(app: AppHandle, root: PathBuf) -> Result<Response, String> {
+    job::run(app, root, |job| {
+        job.scan(&[ground::HEIGHT_ARCHIVE])?;
+        ground::ground_png(&job.root, &job.work)
+    })
+    .await
+    .map(Response::new)
+}
+
+/// The grids the game streams the world by.
+#[tauri::command]
+pub async fn map_grids(app: AppHandle, root: PathBuf) -> Result<Vec<Grid>, String> {
+    job::run(app, root, |job| ground::grids(&job.root, &job.work)).await
+}
+
+/// An interior in 3D, with the entity sets asked for: its models exported (the first time; counted as
+/// `catalog-progress`) and placed in its own space.
+#[tauri::command]
+pub async fn interior_preview(
+    app: AppHandle,
+    root: PathBuf,
+    definition: u64,
+    archetype: u32,
+    sets: Vec<usize>,
+) -> Result<InteriorScene, String> {
+    job::run(app, root, move |job| {
+        let _one = CELLS.lock().unwrap_or_else(|poison| poison.into_inner());
+        job.reporter.step("Reading the interior…");
+        let counting = job.reporter.clone();
+        interior_scene(
+            &job.root,
+            &job.work,
+            definition,
+            archetype,
+            &sets,
+            600,
+            move |done, total| {
+                counting.count("Exporting the models of the interior", done, total);
+            },
+        )
+    })
+    .await
+}
+
 /// The area within `radius` metres of `(x, y)` in 3D: its models exported (the first time; counted as
 /// `catalog-progress`) and placed, as an assembly manifest.
 #[tauri::command]
@@ -101,7 +179,14 @@ static CELLS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Cell `(column, row)` of `size` metres for the free-flying view: read from its manifest when built before, else its
 /// models exported (counted as `catalog-progress`).
 #[tauri::command]
-pub async fn map_cell_preview(app: AppHandle, root: PathBuf, column: i32, row: i32, size: f32) -> Result<Cell, String> {
+pub async fn map_cell_preview(
+    app: AppHandle,
+    root: PathBuf,
+    column: i32,
+    row: i32,
+    size: f32,
+    detail: Detail,
+) -> Result<Cell, String> {
     let root = index::canonical_root(&root)?;
     let work = index::work_dir(&app)?;
     let reporter = Reporter::new(app);
@@ -111,9 +196,12 @@ pub async fn map_cell_preview(app: AppHandle, root: PathBuf, column: i32, row: i
         map_cell(
             &root,
             &work,
-            column,
-            row,
-            size.clamp(32.0, 512.0),
+            CellAt {
+                column,
+                row,
+                size: size.clamp(32.0, 4096.0),
+                detail,
+            },
             400,
             move |done, total| {
                 counting.count(format!("Exporting the models of cell {column}, {row}"), done, total);

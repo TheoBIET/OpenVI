@@ -1,9 +1,14 @@
-import { ArrowLeft, Compass, MapPin, Sun, Waves } from 'lucide-react';
+import { ArrowLeft, Bookmark, Compass, MapPin, Mountain, Search, Sun, Trash2, Waves, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
+import type { Outcome } from '../lib/actions';
 import { CELL, mapCell } from '../lib/map';
 import type { MapPoints } from '../lib/mapScene';
-import type { WorldHandle, WorldStatus } from '../lib/worldScene';
+import { forgetPlace, placeText, readPlace, savedPlaces, savePlace } from '../lib/savedPlaces';
+import type { Picked, Weather, WorldHandle, WorldMode, WorldStatus } from '../lib/worldScene';
+import { CaptureButtons } from './CaptureButtons';
+import { CopyButton, SavedNote } from './copy';
+import { Properties } from './preview';
 
 const presets: [string, number][] = [
   ['Dawn', 6],
@@ -25,11 +30,13 @@ export function WorldView({
   points,
   start,
   onBack,
+  onFind,
 }: {
   root: string;
   points: MapPoints;
   start: { x: number; y: number };
   onBack: () => void;
+  onFind: (model: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const handle = useRef<WorldHandle | null>(null);
@@ -39,6 +46,13 @@ export function WorldView({
   const [speed, setSpeed] = useState(25);
   const [detail, setDetail] = useState(1);
   const [target, setTarget] = useState('');
+  const [targetError, setTargetError] = useState<string | null>(null);
+  const [mode, setMode] = useState<WorldMode>('lit');
+  const [weather, setWeather] = useState<Weather>('clear');
+  const [far, setFar] = useState(true);
+  const [picked, setPicked] = useState<Picked | null>(null);
+  const [places, setPlaces] = useState(() => savedPlaces(root));
+  const [saved, setSaved] = useState<Outcome | null>(null);
 
   useEffect(() => {
     const element = host.current;
@@ -46,7 +60,14 @@ export function WorldView({
     let disposed = false;
     void import('../lib/worldScene').then(({ mountWorld }) => {
       if (disposed) return;
-      handle.current = mountWorld(element, points, (column, row) => mapCell(root, column, row, CELL), setStatus, start);
+      handle.current = mountWorld(
+        element,
+        points,
+        (column, row, size, detailOf) => mapCell(root, column, row, size, detailOf),
+        setStatus,
+        setPicked,
+        start,
+      );
     });
     return () => {
       disposed = true;
@@ -60,16 +81,29 @@ export function WorldView({
   useEffect(() => handle.current?.setSpeed(speed), [speed]);
   useEffect(() => handle.current?.setDetail(detail), [detail]);
 
+  useEffect(() => handle.current?.setMode(mode), [mode]);
+  useEffect(() => handle.current?.setWeather(weather), [weather]);
+  useEffect(() => handle.current?.setFar(far), [far]);
+
   function teleport() {
-    const [x, y] = target.split(/[\s,;]+/).map(Number);
-    if (x !== undefined && y !== undefined && Number.isFinite(x) && Number.isFinite(y)) handle.current?.teleport(x, y);
+    const place = readPlace(target);
+    setTargetError(place ? null : 'Type x, y or x, y, z');
+    if (place) handle.current?.teleport(place.x, place.y, place);
+  }
+
+  function keep() {
+    const view = handle.current?.view();
+    if (!view) return;
+    const name = target.trim() && !readPlace(target) ? target.trim() : `${view.x.toFixed(0)}, ${view.y.toFixed(0)}`;
+    setPlaces(savePlace(root, { name, ...view }));
+    setTarget('');
   }
 
   const clock = `${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.round((hour % 1) * 60) % 60).padStart(2, '0')}`;
   return (
     <main aria-label="World" className="relative flex min-w-0 flex-1">
       <div ref={host} className="absolute inset-0" />
-      <div className="absolute top-3 left-3 flex items-center gap-2 rounded-md border border-border bg-card p-2 text-xs">
+      <div className="absolute top-3 left-3 flex max-w-[calc(100%-20rem)] flex-wrap items-center gap-2 rounded-md border border-border bg-card p-2 text-xs">
         <button
           type="button"
           onClick={onBack}
@@ -85,9 +119,49 @@ export function WorldView({
           value={target}
           onChange={(event) => setTarget(event.target.value)}
           onKeyDown={(event) => event.key === 'Enter' && teleport()}
-          placeholder="Teleport: x, y"
+          placeholder="Teleport: x, y, z"
+          title="Enter goes there; a name typed here names the place kept with the bookmark"
           className="h-6 w-40 rounded-sm border border-border bg-background px-2 font-mono text-foreground"
         />
+        {targetError && <span className="text-destructive">{targetError}</span>}
+        <button
+          type="button"
+          title="Keep this view (under the name typed, or its coordinates)"
+          aria-label="Keep this view"
+          onClick={keep}
+          className="grid size-6 place-items-center rounded-sm text-foreground hover:bg-muted"
+        >
+          <Bookmark className="size-3.5" />
+        </button>
+        {status && (
+          <CopyButton
+            text={placeText(handle.current?.view() ?? { x: status.x, y: status.y, z: status.z, yaw: 0, pitch: 0 })}
+            label="Copy this view, to paste in the box"
+          />
+        )}
+        <CaptureButtons view={() => handle.current?.capturable ?? null} name="world" onDone={setSaved} />
+        <SavedNote outcome={saved} className="max-w-72 text-muted-foreground" />
+        {places.map((place) => (
+          <span key={place.name} className="inline-flex h-6 items-center rounded-sm bg-secondary">
+            <button
+              type="button"
+              title={placeText(place)}
+              onClick={() => handle.current?.teleport(place.x, place.y, place)}
+              className="h-6 max-w-40 truncate rounded-sm px-1.5 text-foreground hover:bg-muted"
+            >
+              {place.name}
+            </button>
+            <button
+              type="button"
+              aria-label={`Forget ${place.name}`}
+              title="Forget this place"
+              onClick={() => setPlaces(forgetPlace(root, place.name))}
+              className="grid size-6 place-items-center text-muted-foreground hover:text-foreground"
+            >
+              <Trash2 className="size-3" />
+            </button>
+          </span>
+        ))}
       </div>
       <aside
         aria-label="Environment"
@@ -130,6 +204,47 @@ export function WorldView({
           <Waves className="size-3.5" />
           Sea
         </label>
+        <label
+          className="mt-1 flex items-center gap-2 text-muted-foreground"
+          title="The game's own stand-ins, kilometres out: loaded once what is near is there"
+        >
+          <input
+            type="checkbox"
+            checked={far}
+            onChange={(event) => setFar(event.target.checked)}
+            className="accent-primary"
+          />
+          <Mountain className="size-3.5" />
+          Distant stand-ins
+        </label>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <select
+            aria-label="Weather"
+            value={weather}
+            onChange={(event) => {
+              const next = event.target.value;
+              setWeather(next === 'cloudy' || next === 'fog' ? next : 'clear');
+            }}
+            className="h-6 rounded-sm border border-border bg-background px-1 text-foreground"
+          >
+            <option value="clear">Clear</option>
+            <option value="cloudy">Hazy</option>
+            <option value="fog">Fog</option>
+          </select>
+          <select
+            aria-label="Render mode"
+            value={mode}
+            onChange={(event) => {
+              const next = event.target.value;
+              setMode(next === 'clay' || next === 'wireframe' ? next : 'lit');
+            }}
+            className="h-6 rounded-sm border border-border bg-background px-1 text-foreground"
+          >
+            <option value="lit">Lit</option>
+            <option value="clay">Clay</option>
+            <option value="wireframe">Wireframe</option>
+          </select>
+        </div>
         <div className="mt-3 flex items-center gap-2 text-muted-foreground">
           Detail
           <button
@@ -162,9 +277,44 @@ export function WorldView({
           />
         </label>
         <p className="mt-2 text-muted-foreground">
-          Drag to look · WASD or ZQSD to fly · Space and C up and down · Shift faster · wheel sets the speed
+          Click an entity · drag to look · WASD or ZQSD to fly · Space and C up and down · Shift faster · wheel sets the
+          speed
         </p>
       </aside>
+      {picked && (
+        <aside
+          aria-label="Entity"
+          className="absolute right-3 bottom-3 w-72 rounded-md border border-border bg-card p-3 text-xs"
+        >
+          <header className="mb-2 flex items-center gap-2">
+            <h2 className="min-w-0 flex-1 truncate font-mono text-foreground select-text">{picked.name}</h2>
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={() => setPicked(null)}
+              className="grid size-5 place-items-center rounded-sm hover:bg-muted"
+            >
+              <X className="size-3.5" />
+            </button>
+          </header>
+          <Properties
+            rows={[
+              ['Model', picked.name, true],
+              ['Position', [picked.x, picked.y, picked.z].map((value) => value.toFixed(1)).join(', '), true],
+              ['Detail', { high: 'Up close', low: 'Stand-in', far: 'Distant stand-in' }[picked.detail]],
+              ['Distance', `${picked.distance.toFixed(0)} m`, true],
+            ]}
+          />
+          <button
+            type="button"
+            onClick={() => onFind(picked.name)}
+            className="mt-2 inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-foreground hover:bg-muted"
+          >
+            <Search className="size-3.5" />
+            Find its model
+          </button>
+        </aside>
+      )}
       {status && (
         <div className="absolute bottom-3 left-3 rounded-md border border-border bg-card px-3 py-2 font-mono text-xs text-muted-foreground">
           <p className="flex items-center gap-2 text-foreground">

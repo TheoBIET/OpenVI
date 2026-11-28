@@ -89,6 +89,50 @@ pub async fn save_model(app: AppHandle, glb: PathBuf, dest: PathBuf) -> Result<P
     blocking(move || copy_model(&work, &glb, &dest)).await
 }
 
+/// Undoes `encodeURIComponent`.
+fn decode_component(text: &str) -> Result<String> {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.bytes();
+    while let Some(byte) = rest.next() {
+        if byte != b'%' {
+            bytes.push(byte);
+            continue;
+        }
+        let digits = [rest.next(), rest.next()].map(|digit| digit.and_then(|d| char::from(d).to_digit(16)));
+        let [Some(high), Some(low)] = digits else {
+            anyhow::bail!("bad escape in {text}");
+        };
+        bytes.push(u8::try_from(high * 16 + low)?);
+    }
+    Ok(String::from_utf8(bytes)?)
+}
+
+fn write_capture(dest: &Path, bytes: &[u8]) -> Result<()> {
+    let extension = dest.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
+    ensure!(
+        matches!(extension.as_deref(), Some("png" | "webm")),
+        "captures are .png or .webm files"
+    );
+    std::fs::write(dest, bytes)?;
+    Ok(())
+}
+
+/// Writes a capture of a 3D view: the request's body, to the file its `dest` header names (picked in the save dialog).
+#[tauri::command]
+pub async fn save_capture(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("a capture is sent as bytes".into());
+    };
+    let dest = request
+        .headers()
+        .get("dest")
+        .and_then(|value| value.to_str().ok())
+        .ok_or("a capture needs a destination")?;
+    let dest = PathBuf::from(decode_component(dest).map_err(|error| format!("{error:#}"))?);
+    let bytes = bytes.clone();
+    blocking(move || write_capture(&dest, &bytes)).await
+}
+
 #[cfg(test)]
 mod tests {
     use openvi_formats::{fixtures, scan_archive};
@@ -105,6 +149,16 @@ mod tests {
         let cache = root.join(".work").join("index");
         scan_archive(&root.join("common.rpf"), "common.rpf", &cache, |_, _, _| {}).unwrap();
         (root, cache, offsets)
+    }
+
+    #[test]
+    fn captures_go_where_they_are_sent_and_nowhere_else() {
+        assert_eq!(
+            decode_component("C%3A%5CUsers%5Cun%20%C3%A9t%C3%A9.png").unwrap(),
+            r"C:\Users\un été.png"
+        );
+        assert!(decode_component("%zz").is_err() && decode_component("%4").is_err());
+        assert!(write_capture(Path::new("capture.exe"), b"MZ").is_err());
     }
 
     #[test]
