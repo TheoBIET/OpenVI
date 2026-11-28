@@ -1,11 +1,12 @@
 import { open } from '@tauri-apps/plugin-dialog';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AnimationsView } from './components/AnimationsView';
 import { AudioView } from './components/AudioView';
 import { CharacterPreview } from './components/CharacterPreview';
 import { CharactersView } from './components/CharactersView';
 import { ClothesView, GarmentPreview } from './components/ClothesView';
+import { ContextMenu } from './components/ContextMenu';
 import { CutscenesView } from './components/CutscenesView';
 import { DocumentView, isViewable } from './components/DocumentView';
 import { EmptyState } from './components/EmptyState';
@@ -26,6 +27,7 @@ import { WeaponsView } from './components/WeaponsView';
 import type { Vehicle } from './lib/catalog';
 import type { Character } from './lib/characters';
 import type { Garment } from './lib/clothes';
+import { entryMenu, type MenuAt } from './lib/entryMenu';
 import {
   type Crumb,
   type Entry,
@@ -142,6 +144,9 @@ export function App() {
   const [garment, setGarment] = useState<Garment | null>(null);
   /** A point the Map centres on when it opens (an interior shown from its section). */
   const [mapFocus, setMapFocus] = useState<{ x: number; y: number } | null>(null);
+  /** The menu a right click opened. */
+  const [menu, setMenu] = useState<MenuAt | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
   /** In a catalog section rather than the explorer. */
   const inCatalog = section !== 'explorer';
   /** Only the latest navigation may show its listing: an archive scan can finish after the user moved on. */
@@ -381,6 +386,18 @@ export function App() {
     }
   }
 
+  function openMenu(entry: Entry, x: number, y: number) {
+    const opens = entry.kind === 'folder' || entry.kind === 'archive' || entry.location !== undefined;
+    const items = entryMenu(entry, {
+      open: opens || isViewable(entry) ? () => activate(entry) : null,
+      search: (query) => {
+        setFilter(query);
+        void runSearch(query);
+      },
+    });
+    setMenu({ x, y, items });
+  }
+
   // Monaco and three.js are split out and loaded on first use; fetch them once the app has settled, so the first
   // document or model opens without waiting for them.
   useEffect(() => {
@@ -507,6 +524,7 @@ export function App() {
               onToggle={(path) => void toggleFolder(path)}
               onNavigate={(path) => void navigate(path)}
               onActivate={activate}
+              onMenu={openMenu}
             />
           )}
           {opening && (
@@ -570,7 +588,14 @@ export function App() {
             />
           )}
           {!opening && !viewer && !inCatalog && (
-            <FileList entries={visible} selected={selected} onSelect={setSelected} onActivate={activate} onUp={goUp} />
+            <FileList
+              entries={visible}
+              selected={selected}
+              onSelect={setSelected}
+              onActivate={activate}
+              onUp={goUp}
+              onMenu={openMenu}
+            />
           )}
           {!opening && !viewer && !inCatalog && selectedEntry && (
             <PropertiesPanel
@@ -598,6 +623,7 @@ export function App() {
         index={indexText}
         folderName={rootCrumb?.name}
       />
+      {menu && <ContextMenu menu={menu} onClose={closeMenu} />}
     </div>
   );
 }

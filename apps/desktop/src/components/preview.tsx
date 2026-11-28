@@ -1,6 +1,7 @@
 import { Maximize2 } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { CopyButton } from './copy';
 import { BusyOverlay, Skeleton, SkeletonLines, StageSkeleton } from './skeleton';
 import { useBufferedScene } from './useBufferedScene';
 
@@ -24,7 +25,7 @@ export function PreviewPane({
     <aside aria-label="Preview" className="flex w-80 shrink-0 flex-col overflow-hidden border-l border-border bg-card">
       <header className="flex items-start gap-2 border-b border-border px-3 py-2">
         <span className="min-w-0 flex-1">
-          <h2 className="truncate font-title text-foreground" title={title}>
+          <h2 className="truncate font-title text-foreground select-text" title={title}>
             {title}
           </h2>
           {subtitle && <p className="truncate text-xs text-muted-foreground">{subtitle}</p>}
@@ -66,19 +67,26 @@ export function Properties({
   rows: [string, string | number | null | undefined | typeof PENDING, boolean?][];
 }) {
   return (
-    <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+    <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 text-xs">
       {rows
         .filter(([, value]) => value !== null && value !== undefined && value !== '')
         .map(([label, value, mono]) => (
           <div key={label} className="contents">
-            <dt className="text-muted-foreground">{label}</dt>
+            <dt className="flex h-5 items-center text-muted-foreground">{label}</dt>
             {value === PENDING ? (
               <dd className="flex items-center">
                 <Skeleton className="h-3 w-2/3" />
               </dd>
             ) : (
-              <dd className={`truncate text-foreground ${mono ? 'font-mono' : ''}`} title={String(value)}>
-                {value}
+              <dd className="group flex h-5 min-w-0 items-center gap-1 text-foreground">
+                <span className={`truncate select-text ${mono ? 'font-mono' : ''}`} title={String(value)}>
+                  {value}
+                </span>
+                <CopyButton
+                  text={String(value)}
+                  label={`Copy ${label.toLowerCase()}`}
+                  className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+                />
               </dd>
             )}
           </div>

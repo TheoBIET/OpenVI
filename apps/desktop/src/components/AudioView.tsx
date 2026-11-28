@@ -1,6 +1,7 @@
 import { Download, Music, Play } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
+import { type Outcome, runExport } from '../lib/actions';
 import {
   type AudioBank,
   type AudioStream,
@@ -12,6 +13,7 @@ import {
 } from '../lib/audio';
 import { type CatalogProgress, onCatalogProgress } from '../lib/catalog';
 import { formatSize } from '../lib/format';
+import { SavedNote } from './copy';
 import { LoadingPanel } from './LoadingPanel';
 
 type Loaded<T> =
@@ -31,7 +33,7 @@ export function AudioView({ root, filter }: { root: string; filter: string }) {
   const [streams, setStreams] = useState<Loaded<AudioStream[]>>({ state: 'idle' });
   const [stream, setStream] = useState<AudioStream | null>(null);
   const [sound, setSound] = useState<Loaded<string>>({ state: 'idle' });
-  const [saved, setSaved] = useState<string | null>(null);
+  const [saved, setSaved] = useState<Outcome | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -186,22 +188,13 @@ export function AudioView({ root, filter }: { root: string; filter: string }) {
             {stream.layout === 'music' && <span className="text-muted-foreground">first stem</span>}
             <button
               type="button"
-              onClick={() =>
-                saveAudio(root, bank.id, stream).then(
-                  (dest) => dest && setSaved(`Saved to ${dest}`),
-                  (error: unknown) => setSaved(String(error)),
-                )
-              }
+              onClick={() => runExport(() => saveAudio(root, bank.id, stream), setSaved)}
               className="inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-1.5 text-foreground hover:bg-muted"
             >
               <Download className="size-3.5" />
               Save
             </button>
-            {saved && (
-              <span className="max-w-64 truncate text-muted-foreground" title={saved}>
-                {saved}
-              </span>
-            )}
+            <SavedNote outcome={saved} className="max-w-72 text-muted-foreground" />
           </footer>
         )}
       </main>

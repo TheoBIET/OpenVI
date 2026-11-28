@@ -12,6 +12,7 @@
     "build:desktop": "tauri build",
     "check-types": "tsc --noEmit",
     "lint": "oxlint",
+    "test": "node --test \"src/**/*.test.ts\"",
     "tauri": "tauri"
   },
   "dependencies": {

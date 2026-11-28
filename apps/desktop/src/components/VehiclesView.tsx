@@ -2,6 +2,7 @@ import { save } from '@tauri-apps/plugin-dialog';
 import { ArrowDown, ArrowUp, Car, FileDown } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
+import type { Outcome } from '../lib/actions';
 import {
   type CatalogProgress,
   onCatalogProgress,
@@ -12,6 +13,7 @@ import {
   vehiclesCsv,
 } from '../lib/catalog';
 import { vehiclePreview } from '../lib/model';
+import { SavedNote } from './copy';
 import { LoadingPanel } from './LoadingPanel';
 import { listKeys, ModelPreview, PreviewPane, PreviewSection, Properties, useSettled } from './preview';
 
@@ -73,7 +75,7 @@ export function VehiclesView({
     key: 'displayName',
     descending: false,
   });
-  const [notice, setNotice] = useState<string | null>(null);
+  const [saved, setSaved] = useState<Outcome | null>(null);
   /** The row the preview pane shows. */
   const [selected, setSelected] = useState<Vehicle | null>(null);
 
@@ -114,9 +116,9 @@ export function VehiclesView({
     const contents = format === 'csv' ? vehiclesCsv(rows) : `${JSON.stringify(rows, null, 2)}\n`;
     try {
       await saveExport(path, contents);
-      setNotice(`${rows.length} vehicles written to ${path}`);
+      setSaved({ path });
     } catch (error) {
-      setNotice(String(error));
+      setSaved({ error: String(error) });
     }
   }
 
@@ -149,7 +151,7 @@ export function VehiclesView({
             {rows.length === all.length ? `${all.length} models` : `${rows.length} of ${all.length} models`}
           </span>
           <span>{all.filter((v) => v.displayName).length} with a display name</span>
-          {notice && <span className="truncate text-warning">{notice}</span>}
+          <SavedNote outcome={saved} />
           <span className="ml-auto flex items-center gap-1">
             {(['csv', 'json'] as const).map((format) => (
               <button

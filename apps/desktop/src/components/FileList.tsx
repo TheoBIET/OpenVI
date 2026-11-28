@@ -11,6 +11,8 @@ type FileListProps = {
   onSelect: (path: string) => void;
   onActivate: (entry: Entry) => void;
   onUp: () => void;
+  /** A right click on an entry, or the menu key on the selected one, at window coordinates. */
+  onMenu: (entry: Entry, x: number, y: number) => void;
 };
 
 type Group = { label: string; entries: Entry[] };
@@ -86,7 +88,7 @@ function lineAt(lines: Line[], y: number): number {
   return low;
 }
 
-export function FileList({ entries, selected, onSelect, onActivate, onUp }: FileListProps) {
+export function FileList({ entries, selected, onSelect, onActivate, onUp, onMenu }: FileListProps) {
   const groups = useMemo(() => groupByType(entries), [entries]);
   /** Group labels folded to their header; kept while browsing, so a type stays folded from folder to folder. */
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -161,6 +163,12 @@ export function FileList({ entries, selected, onSelect, onActivate, onUp }: File
       if (entry) onActivate(entry);
     } else if (event.key === 'Backspace') {
       onUp();
+    } else if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+      const entry = ordered[index];
+      const row = event.currentTarget.querySelector('[aria-selected="true"]')?.getBoundingClientRect();
+      if (!entry || !row) return;
+      event.preventDefault();
+      onMenu(entry, row.left + 40, row.bottom);
     }
   }
 
@@ -223,6 +231,7 @@ export function FileList({ entries, selected, onSelect, onActivate, onUp }: File
                   selected={line.entry.path === selected}
                   onSelect={onSelect}
                   onActivate={onActivate}
+                  onMenu={onMenu}
                 />
               ),
             )}
@@ -275,6 +284,7 @@ function Row({
   selected,
   onSelect,
   onActivate,
+  onMenu,
 }: {
   entry: Entry;
   top: number;
@@ -283,6 +293,7 @@ function Row({
   selected: boolean;
   onSelect: (path: string) => void;
   onActivate: (entry: Entry) => void;
+  onMenu: FileListProps['onMenu'];
 }) {
   // Resources the data does not name go by their offset; dimmed so named ones stand out.
   const unnamed = entry.kind === 'resource' && entry.name.startsWith('0x');
@@ -292,6 +303,11 @@ function Row({
       aria-selected={selected}
       onClick={() => onSelect(entry.path)}
       onDoubleClick={() => onActivate(entry)}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onSelect(entry.path);
+        onMenu(entry, event.clientX, event.clientY);
+      }}
       style={{ top, height: rowHeight }}
       className={`${columns} absolute inset-x-0 cursor-default px-3 ${
         selected ? 'bg-primary/15 text-foreground shadow-[inset_2px_0_0_var(--color-primary)]' : 'hover:bg-secondary'

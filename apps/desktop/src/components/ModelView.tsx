@@ -1,9 +1,11 @@
 import { Eye, FolderDown, Focus, Palette } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { type Outcome, runExport } from '../lib/actions';
 import { saveModel } from '../lib/export';
 import { isAssembly, type ModelStats, type RenderMode } from '../lib/scene';
 import { AnimationBar } from './AnimationBar';
+import { SavedNote } from './copy';
 import { MaterialsPanel } from './MaterialsPanel';
 import { BusyOverlay, StageSkeleton } from './skeleton';
 import { useBufferedScene } from './useBufferedScene';
@@ -50,7 +52,7 @@ export function ModelView({
   const stage = useRef<HTMLDivElement>(null);
   // Kept from one model to the next.
   const [mode, setMode] = useState<RenderMode>('lit');
-  const [saved, setSaved] = useState<string | null>(null);
+  const [saved, setSaved] = useState<Outcome | null>(null);
   // Kept open from one model to the next, like the render mode.
   const [showMaterials, setShowMaterials] = useState(false);
   /** Several models placed together (a weapon from its parts): no single GLB to export or report on. */
@@ -95,23 +97,14 @@ export function ModelView({
         <span className="min-w-0 flex-1 truncate text-foreground" title={title}>
           {title}
         </span>
-        {saved && (
-          <span className="max-w-64 truncate" title={saved}>
-            {saved}
-          </span>
-        )}
+        <SavedNote outcome={saved} className="max-w-72" />
         <span className="flex shrink-0 items-center gap-1 whitespace-nowrap">
           {actions}
           {!assembly && (
             <button
               type="button"
               title="Copy the GLB and its textures to a folder"
-              onClick={() =>
-                saveModel(path).then(
-                  (dest) => dest && setSaved(`Exported to ${dest}`),
-                  (error: unknown) => setSaved(String(error)),
-                )
-              }
+              onClick={() => runExport(() => saveModel(path), setSaved)}
               className="inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-foreground hover:bg-muted"
             >
               <FolderDown className="size-3.5" />

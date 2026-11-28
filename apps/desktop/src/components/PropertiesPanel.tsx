@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { type Outcome, runExport } from '../lib/actions';
 import { fileImage, filePreview, resourceImage } from '../lib/document';
 import { saveResource, saveTexture } from '../lib/export';
 import { formatOffset, formatSize, typeLabel } from '../lib/format';
@@ -7,6 +8,7 @@ import type { Entry } from '../lib/fs';
 import { archiveOf } from '../lib/index';
 import { modelPreview } from '../lib/model';
 import { resourceInfo, textPreview, texturePreview } from '../lib/resource';
+import { SavedNote } from './copy';
 import { isViewable, MODEL_TYPES, TEXT_TYPES } from './DocumentView';
 import {
   ModelPreview,
@@ -103,7 +105,7 @@ function ResourcePreview({ root, entry }: { root: string; entry: Entry }) {
   useObjectUrl(png.state === 'ready' ? png.value : null);
 
   const [texture, setTexture] = useState(0);
-  const [saved, setSaved] = useState<string | null>(null);
+  const [saved, setSaved] = useState<Outcome | null>(null);
   useEffect(() => {
     setTexture(0);
     setSaved(null);
@@ -117,12 +119,7 @@ function ResourcePreview({ root, entry }: { root: string; entry: Entry }) {
   );
   useObjectUrl(thumb.state === 'ready' ? thumb.value : null);
 
-  function run(save: () => Promise<string | null>) {
-    save().then(
-      (dest) => dest && setSaved(`Saved to ${dest}`),
-      (error: unknown) => setSaved(String(error)),
-    );
-  }
+  const run = (save: () => Promise<string | null>) => runExport(save, setSaved);
 
   const archive = entry.location ?? archiveOf(entry.path).split(/[\\/]/).at(-1);
   const info = details.state === 'ready' ? details.value : null;
@@ -184,7 +181,7 @@ function ResourcePreview({ root, entry }: { root: string; entry: Entry }) {
             />
           )}
         </div>
-        {saved && <p className="mt-2 break-all text-muted-foreground">{saved}</p>}
+        <SavedNote outcome={saved} className="mt-2 text-muted-foreground" />
       </PreviewSection>
       {textures.length > 0 && (
         <PreviewSection title={`Textures (${textures.length})`}>

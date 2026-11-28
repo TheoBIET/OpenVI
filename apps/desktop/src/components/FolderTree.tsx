@@ -12,6 +12,7 @@ type FolderTreeProps = {
   onToggle: (path: string) => void;
   onNavigate: (path: string) => void;
   onActivate: (entry: Entry) => void;
+  onMenu: (entry: Entry, x: number, y: number) => void;
 };
 
 export function FolderTree(props: FolderTreeProps) {
@@ -35,6 +36,10 @@ function TreeRow({ entry, depth, ...props }: FolderTreeProps & { entry: Entry; d
         aria-expanded={isFolder ? isOpen : undefined}
         aria-selected={isCurrent}
         onClick={() => (isFolder ? props.onNavigate(entry.path) : props.onActivate(entry))}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          props.onMenu(entry, event.clientX, event.clientY);
+        }}
         style={{ paddingLeft: depth * 14 + 4 }}
         className={`flex h-6 cursor-default items-center gap-1 pr-2 whitespace-nowrap ${
           isCurrent ? 'bg-primary/15 text-foreground' : 'hover:bg-secondary'
