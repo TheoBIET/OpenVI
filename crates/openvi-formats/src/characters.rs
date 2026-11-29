@@ -13,6 +13,7 @@ use sixng_core::scan::ArchiveIndex;
 use sixng_core::{anim, outfit, pedlook};
 
 use crate::animations::{ANIMATIONS, scan_animations};
+pub(crate) use crate::clothes::label_of as label_of_word;
 use crate::model::{options, stores_version, version};
 use crate::{ScanPhase, scan_archive};
 
@@ -74,7 +75,7 @@ pub struct CharacterPart {
 }
 
 /// The workspace and the scanned index of `packs.rpf` (scanned first if needed).
-fn parts_index(
+pub(crate) fn parts_index(
     game_root: &Path,
     work_dir: &Path,
     progress: impl Fn(ScanPhase, u64, u64) + Send + Sync + 'static,

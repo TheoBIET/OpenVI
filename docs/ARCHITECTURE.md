@@ -178,6 +178,23 @@ character prefix (`outfit::outfit_prefix`), whose slot (`pedlook::slot_of`) is a
 bottom, feet). A garment is tried on a mannequin of its fit (the fit's skin meshes `hand_<fit>_000_full` and
 `feet_<fit>_000_full`, and its first generic head), assembled through `character_glb` like a character.
 
+## Outfit editor
+
+`openvi_formats::outfits` and `hair`, `outfits.rs` in the app, `OutfitEditor.tsx`:
+
+- The wardrobe of a person is the outfits `pedlook::look` gives them, each piece with its drawable and its **finish**
+  (tint row, colours of a garment preset, face, textures swapped). The same drawable comes back with other finishes:
+  those are its variants. Anything with the same fit tag (`fr1`) hangs on the same skeleton and can replace a piece.
+- `outfit_glb` assembles the pieces into one rigged GLB through `outfit::export_outfit`, kept in
+  `<cache>/work/characters` under a hash of what is worn; looks already assembled answer at once.
+- Hair, beards, brows and lashes are strands grown from guides. Which strands are whose is stored nowhere:
+  `sixng_core::hairlink` places them with a confidence; under 0.5 they are offered as guesses, never worn at first. A style is grown into
+  ribbons (`Groom::coat`, fewer and wider past a budget) in the two colours of a hair preset, or in any colour.
+  `outfit_model` writes an assembly manifest of the outfit and its hair.
+- What one wears, undo and presets (`openvi.outfit`, pieces by name) are pure functions in `lib/outfitState.ts`.
+  Thumbnails (`lib/thumbs.ts`) are drawn one at a time, the last asked for first.
+- Not drawn: the second and third tints, whose mix is not known, and the hiding of skin under clothes.
+
 ## Weapons
 
 `openvi_formats::weapons` lists the weapon models (`sixng_core::weapon::is_weapon`, `_hi` copy first) of `data.rpf` and

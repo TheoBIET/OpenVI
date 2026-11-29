@@ -15,11 +15,13 @@ pub mod export;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 pub mod ground;
+pub mod hair;
 pub mod index_cache;
 pub mod map;
 pub mod model;
 pub mod movies;
 pub mod names;
+pub mod outfits;
 pub mod shaders;
 pub mod text;
 pub mod weapons;

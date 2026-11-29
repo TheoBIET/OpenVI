@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { type Outcome, runExport } from '../lib/actions';
 import { saveModel } from '../lib/export';
-import { isAssembly, type ModelStats, type RenderMode } from '../lib/scene';
+import { isAssembly, type ModelStats, type RenderMode, type Side } from '../lib/scene';
 import { AnimationBar } from './AnimationBar';
 import { CaptureButtons } from './CaptureButtons';
 import { SavedNote } from './copy';
@@ -17,6 +17,13 @@ function describeStats(stats: ModelStats): string {
   const size = stats.size.map((side) => side.toFixed(2)).join(' × ');
   return `${stats.meshes} meshes · ${stats.triangles.toLocaleString('en-US')} triangles · ${size} m`;
 }
+
+const sides: [Side, string][] = [
+  ['front', 'Front'],
+  ['three-quarter', '¾'],
+  ['side', 'Side'],
+  ['back', 'Back'],
+];
 
 const modes: { mode: RenderMode; label: string; hint: string }[] = [
   { mode: 'lit', label: 'Lit (textures and lights)', hint: 'Textures and lights: the model as it is meant to look' },
@@ -42,12 +49,18 @@ export function ModelView({
   busy = null,
   banner = null,
   animation = null,
+  keepView = false,
+  ownExport = false,
 }: {
   path: string;
   title: string;
   actions?: ReactNode;
   busy?: string | null;
   banner?: string | null;
+  /** Looks at the next model from where this one is looked at, and offers the sides of a person. */
+  keepView?: boolean;
+  /** `actions` export the model themselves. */
+  ownExport?: boolean;
   /** A GLB whose animations play on this model (a clip exported on its own): switching clips keeps the model. */
   animation?: string | null;
 }) {
@@ -60,7 +73,7 @@ export function ModelView({
   /** Several models placed together (a weapon from its parts): no single GLB to export or report on. */
   const assembly = isAssembly(path);
 
-  const { handle, stats, error, loading } = useBufferedScene(stage, path, { mode });
+  const { handle, stats, error, loading } = useBufferedScene(stage, path, { mode, keepView });
   // The clip's animations, loaded onto the model on screen; null: the model's own.
   const [clips, setClips] = useState<{ name: string; duration: number }[] | null>(null);
   const [clipLoading, setClipLoading] = useState(false);
@@ -103,7 +116,7 @@ export function ModelView({
         <span className="flex shrink-0 items-center gap-1 whitespace-nowrap">
           {actions}
           <CaptureButtons view={() => handle?.capturable ?? null} name={title} onDone={setSaved} />
-          {!assembly && (
+          {!assembly && !ownExport && (
             <button
               type="button"
               title="Copy the GLB and its textures to a folder"
@@ -124,7 +137,7 @@ export function ModelView({
                 handle?.setMode(next);
                 setMode(next);
               }}
-              className="h-6 max-w-40 rounded-sm border border-border bg-background px-1 text-foreground"
+              className={`h-6 rounded-sm border border-border bg-background px-1 text-foreground ${keepView ? 'max-w-20' : 'max-w-40'}`}
             >
               {modes.map((item) => (
                 <option key={item.mode} value={item.mode} title={item.hint}>
@@ -140,7 +153,7 @@ export function ModelView({
             className="inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-foreground hover:bg-muted"
           >
             <Focus className="size-3.5" />
-            <span className="hidden lg:inline">Frame</span>
+            <span className={keepView ? 'sr-only' : 'hidden lg:inline'}>Frame</span>
           </button>
           <button
             type="button"
@@ -152,13 +165,31 @@ export function ModelView({
             }`}
           >
             <Palette className="size-3.5" />
-            <span className="hidden lg:inline">Materials</span>
+            <span className={keepView ? 'sr-only' : 'hidden lg:inline'}>Materials</span>
           </button>
         </span>
       </div>
       <div className="flex min-h-0 flex-1">
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div ref={stage} className="absolute inset-0" />
+          {keepView && stats && (
+            <div
+              role="group"
+              aria-label="Sides"
+              className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 gap-0.5 rounded-md border border-border bg-card p-0.5 text-xs"
+            >
+              {sides.map(([side, label]) => (
+                <button
+                  key={side}
+                  type="button"
+                  onClick={() => handle?.lookFrom(side)}
+                  className="h-6 rounded-sm px-2 text-foreground hover:bg-muted"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           {!stats && !error && <StageSkeleton label={busy ?? 'Loading model…'} />}
           {stats && (loading || busy || clipLoading) && (
             <BusyOverlay label={busy ?? (clipLoading ? 'Loading the clip…' : 'Loading model…')} />

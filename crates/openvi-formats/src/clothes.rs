@@ -41,7 +41,7 @@ pub struct Garment {
 }
 
 /// Garment words the game runs together (`jackettrack`), split after the known stem (`jacket track`).
-fn label_of(word: &str) -> String {
+pub(crate) fn label_of(word: &str) -> String {
     const STEMS: [&str; 25] = [
         "tshirt",
         "tanktop",
@@ -71,7 +71,7 @@ fn label_of(word: &str) -> String {
     ];
     match STEMS
         .iter()
-        .filter(|stem| word.starts_with(**stem) && word.len() > stem.len())
+        .filter(|stem| word.starts_with(**stem) && word.len() > stem.len() && !word.starts_with("bracelet"))
         .max_by_key(|stem| stem.len())
     {
         Some(stem) => format!("{stem} {}", &word[stem.len()..]),

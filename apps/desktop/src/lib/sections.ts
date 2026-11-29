@@ -15,7 +15,7 @@ export const sectionGroups: { id: Section; label: string; hint: string; filter: 
     {
       id: 'characters',
       label: 'Characters',
-      hint: 'People, animals and ped models, assembled in 3D',
+      hint: 'People, animals and ped models in 3D, and the outfit editor',
       filter: 'Filter characters',
     },
     { id: 'clothes', label: 'Clothes', hint: 'Garments, tried on a mannequin', filter: 'Filter clothes' },

@@ -19,6 +19,7 @@ mod mining;
 mod model;
 mod movies;
 mod names;
+mod outfits;
 mod progress;
 mod resource;
 mod scans;
@@ -94,6 +95,13 @@ pub fn run() {
             movies::movie_info,
             movies::save_movie,
             names::hash_names,
+            outfits::outfit_wardrobe,
+            outfits::outfit_candidates,
+            outfits::outfit_hair,
+            outfits::outfit_tools,
+            outfits::outfit_preview,
+            outfits::save_outfit,
+            outfits::read_preset,
             shaders::shaders,
             shaders::shader,
             export::save_resource,

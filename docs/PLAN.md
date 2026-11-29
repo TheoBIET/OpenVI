@@ -45,8 +45,8 @@ files, decryption, Bink playback, a command line tool.
 - [ ] Vehicle batch export
 - [x] Texture channels and mips
 - [x] Names by hash
-
-- [ ] Outfit editor: swap parts, tints, variants, body shape, presets, export
+- [x] Outfit editor: swap parts, tints, variants, body shape, hair, presets, export
+- [ ] Outfit editor: tints 2 and 3, skin hidden under clothes
 
 ## 5. Exports
 

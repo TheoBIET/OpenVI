@@ -2,7 +2,7 @@
 
 State of the work and the next task, for whoever picks it up. Update it when you stop.
 
-## State (2026-11-24)
+## State (2026-11-29)
 
 - **Done:** Tauri 2 + React explorer over the folder the user opens: folder tree, details list grouped by type,
   path bar, filter, back / forward / up, keyboard (arrows, Enter, Backspace), status bar, last folder reopened on
@@ -79,6 +79,11 @@ State of the work and the next task, for whoever picks it up. Update it when you
   growing archives not rescanned; checkpoints removed after a scan. Measured on real data (local profile example,
   not committed): character list 2.6 s, weapon list 0.1 s, garment list 0.1 s, clip dictionaries 0.2 s, a vehicle's
   first export 7 to 12 s per configuration, a weapon's first assembly 4 s.
+- **Done (0.19.0 to 0.22.0):** audio, cutscenes, map and interiors, the 3D world; see the CHANGELOG.
+- **Done (0.23.0 to 0.28.0):** copying and the context menu, navigation between sections, hex view, Bink, shaders,
+  names by hash, exports in batches, map layers, interiors in 3D, mining, search filters, vehicle comparison.
+- **Done (0.29.0):** outfit editor in Characters (`outfits.rs`, `hair.rs` in the adapter; `OutfitEditor.tsx`). Tags
+  0.23.0 to 0.29.0 are local until the maintainer agrees to the push.
 - **Releasing:** `pnpm bump x.y.z`, CHANGELOG entry, commit, `git tag -a vx.y.z`, push `main`, then push the tag
   alone (`git push origin vx.y.z`) once the maintainer agrees: that builds and publishes the release. Pushing more
   than three tags at once starts no workflow.
@@ -100,67 +105,39 @@ pnpm dev
 
 If PowerShell refuses to run `pnpm`: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
-## Next task: check the archive view and the search on real game files
+## Next task: see the rest on real data
 
-The maintainer tests with his own copy of the game files. Keep everything from them out of the repository
-(`.gitignore` blocks the usual extensions; never paste game files or extracted assets into issues or docs).
+0.23.0 to 0.29.0 were built and run on a complete install (1.0.2.1), in development builds. [PLAN.md](PLAN.md) ticks
+what shipped; what it leaves unticked is the list to pick from. Not seen yet:
 
-1. In `pnpm dev`, double-click `common.rpf`: the scan panel shows "Finding resources", then "Reading names", then
-   the list grouped by type. Note the time, and check names, sizes and offsets look sane.
-2. Go back, reopen it: the cached scan answers at once.
-3. Open the biggest archive (`levels.rpf` or `packs.rpf`): note the scan time, and check the list scrolls smoothly
-   and the filter stays responsive. The whole listing crosses the IPC as JSON in one piece; if that is slow, page it.
-4. Click Index: the status bar follows each archive; afterwards, type a name part (`bench`, `door`) and press
-   Enter. Check results, their Archive column, and that double-clicking one opens its archive on it.
-   Select a Texture Dictionary: the panel lists its textures and previews them (BC1 and BC4 tiling is verified
-   upstream, BC2/3/5/6/7 probable, plain formats unverified). Double-click an XML document, a loose `.xml` or `.txt`, a
-   `.png`: each opens in the document view; try Format and Ctrl+F.
-5. Without the app: `cargo run --release -p openvi-formats --example list_archive -- <game folder>\common.rpf`
-   prints counts by type, how many are named, and the coverage.
-6. Vehicles: `cargo run --release -p openvi-formats --example vehicles -- <game folder> <out folder>` writes
-   `vehicles.csv` and `vehicles.json` (model, hash, display name, make, handling, colour, rim, tyre, mass, top speed,
-   gears). Needs `packs.rpf` complete, and `data.rpf` for display names and handling. Run `list_archive` on
-   `levels.rpf` first for more model names.
-7. 3D: in `levels.rpf`, double-click a Drawable or a Fragment; in the Vehicles view, double-click a car (the first
-   time scans `levels.rpf`, about 3 min). Check scale, orientation, textures, and switch configurations.
+1. World: the game's own stand-ins kilometres out (written, distant cells never waited for).
+2. A release build of any of it, and installers on macOS and Linux.
+3. Outfits other than those of a few people; hair placed on every body.
 
-Record the results here, fix what breaks, commit.
+Keep everything from the game out of the repository (`.gitignore` blocks the usual extensions; never paste game
+files or extracted assets into issues or docs).
 
-Results so far (Windows, release build of the example):
+Measured on the complete install (Windows, development build):
 
-| Archive      | Announced entries | Carved resources                  | Coverage | First scan |
-| ------------ | ----------------- | --------------------------------- | -------- | ---------- |
-| `common.rpf` | 418               | 225 (208 XML, 11 text, 6 binary)  | 85.0 %   | 0.5 s      |
-| `levels.rpf` | 2,078             | 46,423 (23,273 models, all named) | 9.2 %    | 175.7 s    |
+| What                       | Result                                                          |
+| -------------------------- | --------------------------------------------------------------- |
+| `levels.rpf`               | 523,532 entries                                                 |
+| Index                      | 695,000 resources; 239,628 names (dictionary built once, 4 min) |
+| Map                        | 1.71 million entities, 2,590 interiors                          |
+| Shaders, Bink videos       | 910 effects, 515 videos                                         |
+| A character's first outfit | 34 s, then kept                                                 |
 
-**These runs used an incomplete copy of the game files**: missing parts read as zeros, so counts and coverage are
-not references. SixNG measures `levels.rpf` at 98.3 % coverage, 523,532 entries, 236,604 named, about 3 min. What
-the runs do show: the carver and the name pass work on real data (every drawable, fragment and texture dictionary
-found carried its name), and a full pass over `levels.rpf` takes about 3 min in release. Redo the table on complete
-files; the cache rescans an archive by itself when its size or modification time changes.
+Learnt on the way:
 
-Open: `common.rpf` announces 418 entries for 225 carved. Possibly stored (uncompressed) entries, which the zlib
-carver cannot see, folders counted in the header, or the missing parts above.
-
-## Then, in order
-
-1. **Check on complete files** (the maintainer's copy is incomplete): the archive view, search, textures, the
-   vehicle catalog and the 3D views have only run on synthetic bytes or partial data.
-2. **More exports**: DDS for textures, a whole texture dictionary at once, batch exports of a filtered list or of
-   the vehicle catalog's models.
-3. **The map, further** (0.19.0 has the entities from above): roads (`export_paths`), interiors placed
-   (`export_interiors`) with their rooms and entity sets, the sector grid, then models in 3D around a point (each
-   entity's `gltf` transform is ready in `meta7a::Entity`).
-4. **More for a broad audience**: wardrobe items (style, colour), weapon finishes, audio and bank names
-   (`sixng names`, `audio-meta`), whole cutscenes with every cast member and camera.
-5. **Hash names**: `sixng_core::names` (hash → name, built from `common.rpf` and `shaders.rpf`) for unnamed
-   resources and texture hashes.
-6. **Publishing**: green CI and a first tagged release (release workflow). The GitHub Pages site (`apps/site`,
-   deployed by `pages.yml`) is up; add screenshots once they exist (never from game files).
+- `common.rpf` announces 418 entries for 225 carved: stored (uncompressed) entries, most likely, which the zlib carver
+  cannot see.
+- `sixng-core` overflows an integer reading the map: overflow checks are off for it in development builds
+  (`Cargo.toml`), as they are in release ones.
+- Some lights of the map have no coordinates (NaN): they are left out, JSON cannot hold them.
+- People face +Z in the exports.
 
 ## Open questions for the maintainer
 
-- The index is per game folder; a per-version index (to diff updates) needs a way to read the game version.
 - Code signing for releases (macOS notarisation, Windows); builds are unsigned for now.
 
 ## Working with the maintainer

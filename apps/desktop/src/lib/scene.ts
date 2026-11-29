@@ -25,8 +25,18 @@ export type ModelStats = {
  */
 export type RenderMode = 'lit' | 'unlit' | 'clay' | 'normals' | 'wireframe';
 
+/** Where a camera stands and what it looks at, from the model's feet. */
+export type CameraView = { position: [number, number, number]; target: [number, number, number] };
+
+/** Sides one looks at a person from. */
+export type Side = 'front' | 'three-quarter' | 'side' | 'back';
+
 export type SceneHandle = {
   dispose: () => void;
+  /** Where the camera is, to start the next view there. */
+  camera: () => CameraView;
+  /** Looks at the whole model from one side. */
+  lookFrom: (side: Side) => void;
   setMode: (mode: RenderMode) => void;
   frame: () => void;
   /** Plays animation `index` from the start (the others stop); `null` stops all and restores the rest pose. */
@@ -254,7 +264,7 @@ function isAssemblyPart(value: unknown): value is AssemblyPart {
 }
 
 /**
- * Whether `path` is an assembly manifest (`*.weapon.json`: several GLBs, each with its matrix, written by the
+ * Whether `path` is an assembly manifest (`*.json`: several GLBs, each with its matrix, written by the
  * backend) rather than one GLB.
  */
 export function isAssembly(path: string): boolean {
@@ -273,10 +283,13 @@ async function loadModel(path: string, failed: string[]): Promise<LoadedModel> {
   // geometry and materials.
   const unique = [...new Set(models.map((part) => part.glb))];
   const loaded = new Map(await Promise.all(unique.map(async (glb) => [glb, await loadGlb(glb, failed)] as const)));
+  const placedOnce = new Set<string>();
   for (const part of models) {
     const source = loaded.get(part.glb);
     if (!source) continue;
-    const placed = source.scene.clone();
+    // The first placement is the model itself: a clone of a rigged one would lose its bones.
+    const placed = placedOnce.has(part.glb) ? source.scene.clone() : source.scene;
+    placedOnce.add(part.glb);
     placed.name = part.name;
     placed.applyMatrix4(new THREE.Matrix4().fromArray(part.matrix));
     group.add(placed);
@@ -299,7 +312,7 @@ export function mountScene(
   glbPath: string,
   onReady: (stats: ModelStats) => void,
   onError: (error: unknown) => void,
-  options: { autoRotate?: boolean } = {},
+  options: { autoRotate?: boolean; camera?: CameraView | null } = {},
 ): SceneHandle {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(window.devicePixelRatio);
@@ -409,6 +422,11 @@ export function mountScene(
       grid = new THREE.GridHelper(span, Math.min(span * 2, 200), 0x383838, 0x252525);
       scene.add(grid);
       frame();
+      if (options.camera) {
+        camera.position.fromArray(options.camera.position);
+        controls.target.fromArray(options.camera.target);
+        controls.update();
+      }
 
       let meshes = 0;
       let triangles = 0;
@@ -453,8 +471,24 @@ export function mountScene(
   }
   render();
 
+  /** Looks at the whole model from one side: people face +Z. */
+  function lookFrom(side: Side) {
+    if (!model) return;
+    const size = boundsOf(model).getSize(new THREE.Vector3());
+    const largest = Math.max(size.x, size.y, size.z, 0.1);
+    const [x, z] = { front: [0, 1], 'three-quarter': [0.7, 0.7], side: [1, 0], back: [0, -1] }[side];
+    controls.target.set(0, size.y / 2, 0);
+    camera.position.set((x ?? 0) * largest * 1.5, size.y * 0.6, (z ?? 0) * largest * 1.5);
+    controls.update();
+  }
+
   return {
     frame,
+    lookFrom,
+    camera: () => ({
+      position: [camera.position.x, camera.position.y, camera.position.z],
+      target: [controls.target.x, controls.target.y, controls.target.z],
+    }),
     capturable: {
       canvas: renderer.domElement,
       picture: () => pictureOf(renderer.domElement, () => renderer.render(scene, camera)),

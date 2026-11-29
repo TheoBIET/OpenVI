@@ -18,6 +18,7 @@ import { InteriorPreview } from './components/InteriorPreview';
 import { InteriorsView } from './components/InteriorsView';
 import { MapView } from './components/MapView';
 import { MiningView } from './components/MiningView';
+import { OutfitEditor } from './components/OutfitEditor';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { ScanPanel } from './components/ScanPanel';
 import { SectionTabs } from './components/SectionTabs';
@@ -570,7 +571,13 @@ export function App() {
     if (open.section === 'vehicles') {
       return <VehiclePreview root={root} vehicle={open.item} onFind={(model) => void runSearch(model)} />;
     }
-    if (open.section === 'characters') return <CharacterPreview root={root} character={open.item} />;
+    if (open.section === 'characters') {
+      return open.item.kind === 'animal' ? (
+        <CharacterPreview root={root} character={open.item} />
+      ) : (
+        <OutfitEditor root={root} character={open.item} />
+      );
+    }
     if (open.section === 'clothes') return <GarmentPreview root={root} garment={open.item} />;
     if (open.section === 'interiors') {
       return <InteriorPreview root={root} interior={open.item} onShow={showInterior} />;

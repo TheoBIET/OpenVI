@@ -21,7 +21,7 @@ function dispose(layer: Layer | null) {
 export function useBufferedScene(
   stage: RefObject<HTMLDivElement | null>,
   path: string | null,
-  options: { autoRotate?: boolean; mode?: RenderMode } = {},
+  options: { autoRotate?: boolean; mode?: RenderMode; keepView?: boolean } = {},
 ): { handle: SceneHandle | null; stats: ModelStats | null; error: string | null; loading: boolean } {
   const shown = useRef<Layer | null>(null);
   const [handle, setHandle] = useState<SceneHandle | null>(null);
@@ -31,6 +31,8 @@ export function useBufferedScene(
   const mode = useRef(options.mode);
   mode.current = options.mode;
   const autoRotate = options.autoRotate === true;
+  const keepView = useRef(options.keepView);
+  keepView.current = options.keepView;
 
   useEffect(() => {
     if (!path) return;
@@ -69,7 +71,7 @@ export function useBufferedScene(
           setError(`Cannot show this model: ${String(failure)}`);
           setLoading(false);
         },
-        { autoRotate },
+        { autoRotate, camera: keepView.current ? shown.current?.handle.camera() : null },
       );
       if (mode.current) handle.setMode(mode.current);
       incoming = { element, handle };
