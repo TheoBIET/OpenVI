@@ -2,6 +2,19 @@
 
 Each version is a git tag (`vX.Y.Z`); while OpenVI is 0.x, a feature bumps the minor version and a fix the patch.
 
+## 0.30.0 (2026-11-29)
+
+- The map opens on the world in 3D: the whole map at once through the game's own levels of detail, sharper and sharper
+  around the camera, with its vegetation and its skyline. The first time links the whole map (some ten minutes in a
+  development build), once for each version of the game.
+- Drawn in a few dozen calls, with textures in the game's own compressed blocks: around 100 images a second over the city
+  where the view before had 20.
+- The game's 24 weathers light the world, hour by hour.
+- Layers over the world: roads and paths, lights, collision, navigation mesh.
+- Find a model in the world: each place it stands, one after the other. The last view is kept.
+- Fixed: models kept several to a file were missing from areas, interiors and the world; some collision was cut short.
+- Not drawn yet: shadows, the water's surface, clouds, rain and grass.
+
 ## 0.29.0 (2026-11-29)
 
 - Characters: an outfit editor. Every piece swaps for any other that fits the same body (with pictures and a search),
