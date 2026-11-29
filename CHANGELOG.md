@@ -2,6 +2,19 @@
 
 Each version is a git tag (`vX.Y.Z`); while OpenVI is 0.x, a feature bumps the minor version and a fix the patch.
 
+## 0.27.0 (2026-11-29)
+
+- Map: layers for roads and boat paths, lights, the game's height map and its streaming grid; interior contents no longer
+  show around the origin.
+- Interiors open in 3D, with their rooms and optional states (entity sets).
+- World: the game's own stand-ins are drawn kilometres out, a click shows an entity, places can be kept, haze and fog,
+  clay and wireframe.
+- Pictures and videos of any 3D view.
+- Mining section: what archives hold by type, models nothing on the map places, vehicles without a spawn configuration,
+  and what changed between two indexes (an update keeps the index of the version before; the version is read from the
+  package's manifest). Lists are exported as CSV.
+- Search: `type:`, `in:`, `size:`, `offset:`, `is:unnamed` and `/patterns/`.
+
 ## 0.26.0 (2026-11-29)
 
 - Texture dictionaries open in a viewer: every mip that reads, colour or one channel, fit or actual size; a texture is
