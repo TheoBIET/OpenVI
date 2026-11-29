@@ -12,7 +12,7 @@
 
 </div>
 
-<p align="center"><img src="docs/media/map-3d.gif" width="760" alt="A block of the map in 3D: an elevated highway, a parking garage, a billboard" /></p>
+<p align="center"><img src="docs/media/world.webp" width="860" alt="The city from above in OpenVI's 3D world: towers, canals, islands, mountains on the horizon" /></p>
 
 > [!WARNING]
 > OpenVI is in early development. Installers are on the [releases page](https://github.com/TheoBIET/OpenVI/releases)
@@ -39,15 +39,19 @@ Screenshots of OpenVI on its maintainer's own copy of the game.
   </tr>
   <tr>
     <td><img src="docs/media/vehicles.webp" alt="The vehicle catalog: name, make, handling, mass, configurations, colour" /><br /><sub><b>Vehicle catalog</b>: make, handling, mass, configurations; CSV and JSON export.</sub></td>
-    <td><img src="docs/media/character.webp" alt="A character assembled in 3D with its outfits and parts" /><br /><sub><b>Characters</b>: 2,900 characters and ped models, dressed in the game's outfits or part by part.</sub></td>
+    <td><img src="docs/media/outfits.webp" alt="The outfit editor: slots, a character in 3D, palettes and the pieces that fit" /><br /><sub><b>Outfit editor</b>: 2,900 characters and ped models; swap pieces, tints, hair and body, export to Blender.</sub></td>
   </tr>
   <tr>
     <td><img src="docs/media/animation.gif" alt="A walk cycle played on a character" /><br /><sub><b>Animations</b>: 61,500 clip dictionaries, played on a character or its skeleton.</sub></td>
     <td><img src="docs/media/weapon.webp" alt="A rifle built from its parts" /><br /><sub><b>Weapons</b>: built from their parts (barrel, stock, magazine, sights…).</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/map.webp" alt="The whole map from above: two million entities coloured by height" /><br /><sub><b>Map</b>: 2.2 million placed entities from above, coloured by height, interiors marked.</sub></td>
-    <td><img src="docs/media/map-3d.webp" alt="An area of the map rebuilt in 3D" /><br /><sub><b>Map in 3D</b>: any area rebuilt from its models, each where the game places it.</sub></td>
+    <td><img src="docs/media/world-street.webp" alt="A street lined with palm trees in the 3D world" /><br /><sub><b>World</b>: the whole map in 3D, flown through freely, down to the street.</sub></td>
+    <td><img src="docs/media/world-night.webp" alt="The city by night, its lights on" /><br /><sub><b>Weathers and hours</b>: the game's own 24 weathers, through the day; every light outdoors.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/world-beach.webp" alt="The beach at sunset in the 3D world" /><br /><sub><b>Levels of detail</b>: the game's own, from the whole map down to a parasol.</sub></td>
+    <td><img src="docs/media/world-layers.webp" alt="Roads and navigation mesh drawn over a crossroads" /><br /><sub><b>Layers</b>: roads, lights, collision and navigation mesh over the world.</sub></td>
   </tr>
   <tr>
     <td><img src="docs/media/clothes.webp" alt="The garment list with one jacket tried on a mannequin" /><br /><sub><b>Clothes</b>: 1,349 garments by slot and cut, tried on a mannequin.</sub></td>
@@ -60,16 +64,17 @@ documents in a code editor, and glTF, PNG, CSV and JSON exports.
 
 ## Roadmap
 
-| Feature                                                                     | Status     |
-| --------------------------------------------------------------------------- | ---------- |
-| Explorer: folder tree, grouped details list, path bar, filter, history      | ✅ done    |
-| Archive view: resources inside RPF9 archives, by type, with recovered names | ✅ done    |
-| Viewers and exports: 3D models, textures, text, audio; glTF, PNG, CSV, JSON | ✅ done    |
-| Search: resource names across the index, and the game's text                | ✅ done    |
-| Sections: vehicles, characters, clothes, weapons, animations, cutscenes     | ✅ done    |
-| Map in the spirit of CodeWalker: from above, areas in 3D, interiors         | 🚧 started |
-| Missions, hidden content, hash names, garment colours                       | 💭 next    |
-| Modding (replacing files) through a PC compatibility layer's overlay        | 💭 later   |
+| Feature                                                                     | Status   |
+| --------------------------------------------------------------------------- | -------- |
+| Explorer: folder tree, grouped details list, path bar, filter, history      | ✅ done  |
+| Archive view: resources inside RPF9 archives, by type, with recovered names | ✅ done  |
+| Viewers and exports: 3D models, textures, text, audio; glTF, PNG, CSV, JSON | ✅ done  |
+| Search: resource names across the index, and the game's text                | ✅ done  |
+| Sections: vehicles, characters, clothes, weapons, animations, cutscenes     | ✅ done  |
+| World in 3D in the spirit of CodeWalker: levels of detail, layers, weathers | ✅ done  |
+| Outfit editor, data mining, hash names                                      | ✅ done  |
+| Missions, whole cutscenes, shadows and water in the world                   | 💭 next  |
+| Modding (replacing files) through a PC compatibility layer's overlay        | 💭 later |
 
 > [!NOTE]
 > The table of contents of RPF9 archives is encrypted, and OpenVI does not decrypt it. Inside an archive you will

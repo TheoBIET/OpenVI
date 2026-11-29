@@ -100,8 +100,8 @@
         <h2 class="font-display text-4xl sm:text-5xl">A look inside</h2>
         <p class="mt-2 max-w-2xl text-muted-foreground">OpenVI on its maintainer's own copy of the game.</p>
         <img
-          data-media="map-3d.gif"
-          alt="A block of the map rebuilt in 3D"
+          data-media="world.webp"
+          alt="The city from above in the 3D world"
           class="mt-8 w-full rounded-xl border border-border"
         />
         <div class="mt-4 grid gap-4 sm:grid-cols-2">
@@ -130,13 +130,13 @@
           </figure>
           <figure class="overflow-hidden rounded-xl border border-border bg-card">
             <img
-              data-media="character.webp"
-              alt="A character dressed in one of its outfits"
+              data-media="outfits.webp"
+              alt="The outfit editor"
               loading="lazy"
               class="aspect-[16/10] w-full object-cover object-top"
             />
             <figcaption class="px-4 py-3 text-sm text-muted-foreground">
-              <b class="text-foreground">Characters</b>: 2,900 characters and ped models, in the game's outfits.
+              <b class="text-foreground">Outfit editor</b>: pieces, tints, hair and body of 2,900 characters.
             </figcaption>
           </figure>
           <figure class="overflow-hidden rounded-xl border border-border bg-card">
@@ -163,13 +163,46 @@
           </figure>
           <figure class="overflow-hidden rounded-xl border border-border bg-card">
             <img
-              data-media="map.webp"
-              alt="The whole map from above"
+              data-media="world-street.webp"
+              alt="A street lined with palm trees in the 3D world"
               loading="lazy"
               class="aspect-[16/10] w-full object-cover object-top"
             />
             <figcaption class="px-4 py-3 text-sm text-muted-foreground">
-              <b class="text-foreground">Map</b>: 2.2 million placed entities from above, coloured by height.
+              <b class="text-foreground">World</b>: the whole map in 3D, flown through freely, down to the street.
+            </figcaption>
+          </figure>
+          <figure class="overflow-hidden rounded-xl border border-border bg-card">
+            <img
+              data-media="world-night.webp"
+              alt="The city by night, its lights on"
+              loading="lazy"
+              class="aspect-[16/10] w-full object-cover object-top"
+            />
+            <figcaption class="px-4 py-3 text-sm text-muted-foreground">
+              <b class="text-foreground">Weathers</b>: the game's 24 weathers, hour by hour, and every light outdoors.
+            </figcaption>
+          </figure>
+          <figure class="overflow-hidden rounded-xl border border-border bg-card">
+            <img
+              data-media="world-beach.webp"
+              alt="The beach at sunset in the 3D world"
+              loading="lazy"
+              class="aspect-[16/10] w-full object-cover object-top"
+            />
+            <figcaption class="px-4 py-3 text-sm text-muted-foreground">
+              <b class="text-foreground">Levels of detail</b>: the game's own, from the whole map down to a parasol.
+            </figcaption>
+          </figure>
+          <figure class="overflow-hidden rounded-xl border border-border bg-card">
+            <img
+              data-media="world-layers.webp"
+              alt="Roads and navigation mesh drawn over a crossroads"
+              loading="lazy"
+              class="aspect-[16/10] w-full object-cover object-top"
+            />
+            <figcaption class="px-4 py-3 text-sm text-muted-foreground">
+              <b class="text-foreground">Layers</b>: roads, lights, collision and navigation mesh over the world.
             </figcaption>
           </figure>
           <figure class="overflow-hidden rounded-xl border border-border bg-card">
@@ -248,8 +281,8 @@
             <i data-icon="person-standing" class="size-6 text-primary"></i>
             <h3 class="mt-3 font-title text-foreground">Characters</h3>
             <p class="mt-1 text-sm text-muted-foreground">
-              Every character and animal that can be assembled from its parts, shown in 3D. Wear one part per slot:
-              head, hair, top, bottom, feet.
+              Every character and animal in 3D, and an outfit editor: swap any piece, its tint, the hair and the body,
+              keep it as a preset, export it rigged for Blender.
             </p>
           </article>
           <article class="rounded-xl border border-border bg-card p-5">
@@ -321,7 +354,7 @@
                 </td>
               </tr>
               <tr>
-                <td class="px-4 py-2.5">Sections: vehicles, characters, animations</td>
+                <td class="px-4 py-2.5">Vehicles, characters and outfits, weapons, animations, audio, text</td>
                 <td class="px-4 py-2.5">
                   <span class="flex items-center gap-1.5 text-highlight"
                     ><i data-icon="check" class="size-4"></i>Done</span
@@ -329,7 +362,7 @@
                 </td>
               </tr>
               <tr>
-                <td class="px-4 py-2.5">Weapons, missions and hidden content</td>
+                <td class="px-4 py-2.5">Missions and whole cutscenes</td>
                 <td class="px-4 py-2.5">
                   <span class="flex items-center gap-1.5 text-warning"
                     ><i data-icon="circle-dashed" class="size-4"></i>Next</span
@@ -337,7 +370,7 @@
                 </td>
               </tr>
               <tr>
-                <td class="px-4 py-2.5">Audio playback, search in game text and hashes</td>
+                <td class="px-4 py-2.5">Shadows and water in the world</td>
                 <td class="px-4 py-2.5">
                   <span class="flex items-center gap-1.5 text-muted-foreground"
                     ><i data-icon="clock" class="size-4"></i>Planned</span
@@ -345,10 +378,10 @@
                 </td>
               </tr>
               <tr>
-                <td class="px-4 py-2.5">Map viewer in the spirit of CodeWalker</td>
+                <td class="px-4 py-2.5">The whole world in 3D, in the spirit of CodeWalker</td>
                 <td class="px-4 py-2.5">
-                  <span class="flex items-center gap-1.5 text-muted-foreground"
-                    ><i data-icon="clock" class="size-4"></i>Later</span
+                  <span class="flex items-center gap-1.5 text-highlight"
+                    ><i data-icon="check" class="size-4"></i>Done</span
                   >
                 </td>
               </tr>
