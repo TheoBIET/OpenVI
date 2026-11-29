@@ -2,6 +2,14 @@
 
 Each version is a git tag (`vX.Y.Z`); while OpenVI is 0.x, a feature bumps the minor version and a fix the patch.
 
+## 0.28.0 (2026-11-29)
+
+- Audio: banks and streams get the names the archive's metadata gives them, once the install is indexed.
+- Vehicles: Ctrl+click a second one to compare them.
+- Interiors take their name from the dictionary; mining leaves out the finer copies (`_hi`, `_mid`) of placed models.
+- Fixed: the map read again at every start (lights without coordinates broke its cache), large textures did not fit their
+  view, reading the map stopped development builds.
+
 ## 0.27.0 (2026-11-29)
 
 - Map: layers for roads and boat paths, lights, the game's height map and its streaming grid; interior contents no longer
