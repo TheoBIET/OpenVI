@@ -14,6 +14,7 @@ import {
   mapRoads,
 } from '../lib/map';
 import type { MapHandle, MapPoints } from '../lib/mapScene';
+import { lastView, type WorldStart } from '../lib/worldView';
 import { ErrorPanel } from './ErrorPanel';
 import { LoadingPanel, StepProgress } from './LoadingPanel';
 import { ModelView } from './ModelView';
@@ -42,8 +43,8 @@ async function loadMap(root: string): Promise<MapData> {
 }
 
 /**
- * The map from above, in the spirit of CodeWalker: every entity the map files place, coloured by height. The filter
- * box lights up the entities whose model matches; a click shows an entity, whose model can be found in the explorer.
+ * The map: the world in 3D, and from above every entity the map files place, coloured by height, where the filter box
+ * lights up the entities whose model matches; a click shows an entity, whose model can be found in the explorer.
  */
 export function MapView({
   root,
@@ -77,7 +78,7 @@ export function MapView({
   >(null);
 
   /** The free-flying world, from this point. */
-  const [world, setWorld] = useState<{ x: number; y: number } | null>(null);
+  const [world, setWorld] = useState<WorldStart | null>(() => focus ?? lastView(root));
   /** The 3D area or the world replace the map: its scene is mounted again when the map comes back. */
   const mapHidden = area !== null || world !== null;
 
@@ -170,7 +171,7 @@ export function MapView({
   }
 
   useEffect(() => {
-    if (focus) handle.current?.focus(focus.x, focus.y, 400);
+    if (focus) setWorld(focus);
   }, [focus]);
 
   useEffect(() => {

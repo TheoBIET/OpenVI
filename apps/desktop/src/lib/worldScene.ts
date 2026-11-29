@@ -1,18 +1,20 @@
 // The free-flying world view (three.js), loaded on first use: import this module with `import()`.
 //
-// The world is cut into square cells streamed around the camera: the nearest are asked for first (their models are
-// exported by the backend the first time, then their manifest answers at once), the far ones are dropped. Every
-// entity of the map also shows as a point, so the city stands in the distance before its cells arrive. Coordinates:
-// glTF / three.js Y-up; RAGE world (x, y, z) is (x, z, -y) here.
+// The world is drawn as the game draws it: a tree of stand-ins (`worldTree`) from a few hundred models for the whole
+// map down to one for each block, and up close the entities themselves, streamed by cells. What is far is loaded first,
+// so the whole world is there at once and sharpens around the camera. Coordinates: glTF / three.js Y-up; RAGE world
+// (x, y, z) is (x, z, -y) here.
 import { convertFileSrc } from '@tauri-apps/api/core';
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 
 import { type Capturable, pictureOf } from './capture';
-import { at, CELL, type Detail, type Shape, type ShapeKind } from './map';
-import { type MapPoints, readLights, readRoads } from './mapScene';
-import { type LoadedModel, loadGlb } from './scene';
+import { at, type Detail, type Shape, type ShapeKind } from './map';
+import { readLights, readRoads } from './mapScene';
+import { loadGlb } from './scene';
 import { type Weather, weatherAt } from './weather';
+import { type Instance, type Model, type ModelSource, WorldModels } from './worldModels';
+import { select, type Tree } from './worldTree';
 
 export type WorldStatus = {
   /** RAGE world position of the camera, metres. */
@@ -22,9 +24,13 @@ export type WorldStatus = {
   /** Compass heading, degrees (0 north, 90 east). */
   heading: number;
   fps: number;
-  /** Cells on screen, cells waiting, and the cell being fetched (null when idle). */
-  loaded: number;
+  /** Models on screen, their placements, and models on their way. */
+  models: number;
+  placed: number;
+  /** Draw calls of the world. */
+  calls: number;
   waiting: number;
+  /** What the backend is preparing (null when idle). */
   fetching: string | null;
   error: string | null;
 };
@@ -35,8 +41,10 @@ export type WorldHandle = {
   setWater: (shown: boolean) => void;
   /** Flying speed, metres a second. */
   setSpeed: (speed: number) => void;
-  /** How many rings of cells around the camera are loaded (1: 3×3, 2: 5×5…). */
-  setDetail: (rings: number) => void;
+  /** How far details are seen: 1 is the game's own distances. */
+  setDetail: (scale: number) => void;
+  /** The world to draw. */
+  setTree: (tree: Tree) => void;
   /** Moves the camera above RAGE `(x, y)`, looking north; or exactly where `view` says. */
   teleport: (x: number, y: number, view?: { z?: number; yaw?: number; pitch?: number }) => void;
   /** Where the camera is and looks. */
@@ -49,14 +57,19 @@ export type WorldHandle = {
   setLights: (buffer: ArrayBuffer | null) => void;
   /** The pieces of a kind, read around the camera by `load` (their GLB); null takes them away. */
   setShapes: (kind: ShapeKind, shapes: Shape[] | null, load: (shape: Shape) => Promise<string | null>) => void;
-  /** Loads the stand-ins of what is far, after what is near. */
-  setFar: (shown: boolean) => void;
   capturable: Capturable;
   dispose: () => void;
 };
 
 /** An entity under a click: its model and where it stands (RAGE space, metres). */
 export type Picked = { name: string; x: number; y: number; z: number; distance: number; detail: Detail };
+
+/** What the backend makes of the world: models and textures by key, and cells (manifests) by place. */
+export type WorldSource = ModelSource & {
+  cell: (column: number, row: number, size: number, detail: Detail) => Promise<string>;
+  /** The height of the ground near RAGE `(x, y)`, metres. */
+  groundAt: (x: number, y: number) => number;
+};
 
 /** How the world is drawn: as it is, plain grey, or its triangles. */
 export type WorldMode = 'lit' | 'clay' | 'wireframe';
@@ -89,8 +102,14 @@ function softDisc(): THREE.Texture {
   return new THREE.CanvasTexture(canvas);
 }
 
-/** Smaller than this against its distance (some three pixels), a model is not drawn. */
-const SEEN = 0.01;
+/** What a node of this level is, in the words of the view. */
+function detailOf(level: number): Detail {
+  if (level === 0) return 'high';
+  return level <= 2 ? 'low' : 'far';
+}
+
+/** Smaller than this against its distance (some two pixels), a model is not drawn. */
+const SEEN = 0.004;
 
 /** RAGE points (x, y, z each) as three.js ones. */
 function turned(positions: Float32Array, lift = 0): Float32Array {
@@ -103,105 +122,55 @@ function turned(positions: Float32Array, lift = 0): Float32Array {
   return out;
 }
 
-type AssemblyPart = { name: string; glb: string; matrix: number[] };
+/** A model of a cell: placed, when it is drawn, and the node of the tree that stands for it. */
+type CellPart = { model: number; matrix: number[]; near: number; far: number; parent: number | null };
 
-/** Cells by detail: their side, and how many rings of them around the camera. The stand-ins come after what is near. */
-const FAR_CELLS: { detail: Detail; size: number; rings: number }[] = [
-  { detail: 'low', size: 512, rings: 2 },
-  { detail: 'far', size: 2048, rings: 2 },
-];
-
-type Extent = { min: THREE.Vector2; max: THREE.Vector2 };
-
-/** Leaves out, in the vertex and fragment stages, what stands inside `extent` (its `origin`, in GLSL). */
-function hideInside(shader: THREE.WebGLProgramParametersWithUniforms, extent: Extent, origin: string) {
-  shader.uniforms['hideMin'] = { value: extent.min };
-  shader.uniforms['hideMax'] = { value: extent.max };
-  shader.vertexShader = shader.vertexShader
-    .replace(
-      'void main() {',
-      ['uniform vec2 hideMin;', 'uniform vec2 hideMax;', 'varying float vHidden;', 'void main() {'].join('\n'),
-    )
-    .replace(
-      '#include <begin_vertex>',
-      [
-        '#include <begin_vertex>',
-        `vec3 hideOrigin = ${origin};`,
-        'vHidden = step(hideMin.x, hideOrigin.x) * step(hideOrigin.x, hideMax.x)',
-        '  * step(hideMin.y, hideOrigin.z) * step(hideOrigin.z, hideMax.y);',
-      ].join('\n'),
-    );
-  shader.fragmentShader = shader.fragmentShader.replace(
-    'void main() {',
-    ['varying float vHidden;', 'void main() {', '  if (vHidden > 0.5) discard;'].join('\n'),
+function isCellPart(value: unknown): value is CellPart {
+  if (typeof value !== 'object' || value === null) return false;
+  const matrix: unknown = Reflect.get(value, 'matrix');
+  const parent: unknown = Reflect.get(value, 'parent');
+  return (
+    typeof Reflect.get(value, 'model') === 'number' &&
+    Array.isArray(matrix) &&
+    matrix.length === 16 &&
+    typeof Reflect.get(value, 'near') === 'number' &&
+    typeof Reflect.get(value, 'far') === 'number' &&
+    (parent === null || typeof parent === 'number')
   );
 }
 
-function isPart(value: unknown): value is AssemblyPart {
-  if (typeof value !== 'object' || value === null) return false;
-  const glb: unknown = Reflect.get(value, 'glb');
-  const matrix: unknown = Reflect.get(value, 'matrix');
-  const name: unknown = Reflect.get(value, 'name');
-  return typeof name === 'string' && typeof glb === 'string' && Array.isArray(matrix) && matrix.length === 16;
-}
+/** Cells by detail: their side, how far from the camera they are read, and how far they are dropped, metres. */
+const CELLS: { detail: Detail; size: number; within: number; drop: number }[] = [
+  { detail: 'high', size: 128, within: 170, drop: 420 },
+  { detail: 'low', size: 512, within: 900, drop: 1900 },
+  { detail: 'far', size: 2048, within: 2600, drop: 6000 },
+];
 
-/** Largest side of a texture in the world view: a city block of full-size textures runs the GPU out of memory. */
-const MAX_TEXTURE = 512;
-
-/** Shrinks the textures of a loaded model to {@link MAX_TEXTURE}, before they reach the GPU. */
-function shrink(model: LoadedModel): LoadedModel {
-  const done = new Set<THREE.Texture>();
-  model.scene.traverse((object) => {
-    if (!(object instanceof THREE.Mesh)) return;
-    const own: unknown = object.material;
-    const materials = Array.isArray(own) ? own : [own];
-    for (const material of materials) {
-      if (!(material instanceof THREE.Material)) continue;
-      for (const value of Object.values(material)) {
-        if (!(value instanceof THREE.Texture) || done.has(value)) continue;
-        done.add(value);
-        const image: unknown = value.image;
-        if (!(image instanceof ImageBitmap || image instanceof HTMLImageElement)) continue;
-        const scale = MAX_TEXTURE / Math.max(image.width, image.height);
-        if (scale >= 1) continue;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(image.width * scale));
-        canvas.height = Math.max(1, Math.round(image.height * scale));
-        canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
-        if (image instanceof ImageBitmap) image.close();
-        value.image = canvas;
-        value.needsUpdate = true;
-      }
-    }
-  });
-  return model;
-}
-
-/** The ground height near RAGE `(x, y)`: the median height of the map's entities within 60 m, or 0. */
-function groundNear(points: MapPoints, x: number, y: number): number {
-  const heights: number[] = [];
-  for (let index = 0; index < points.count; index++) {
-    const dx = at(points.positions, index * 3) - x;
-    const dy = at(points.positions, index * 3 + 1) - y;
-    if (dx * dx + dy * dy < 3600) heights.push(at(points.positions, index * 3 + 2));
-  }
-  heights.sort((a, b) => a - b);
-  return heights[Math.floor(heights.length / 2)] ?? 0;
-}
+type CellState = {
+  column: number;
+  row: number;
+  size: number;
+  detail: Detail;
+  /** Null while it is being read. */
+  parts: { part: CellPart; instance: Instance; x: number; y: number; z: number; away: number }[] | null;
+};
 
 /**
- * Flies over the world in `host`. `points` are the map's entities (the distant city); `loadCell` returns the manifest
- * of cell `(column, row)`; `onStatus` gets the HUD's data a few times a second.
+ * Flies over the world in `host`. `source` gives the models and the cells; `onStatus` gets the HUD's data a few times
+ * a second.
  */
 export function mountWorld(
   host: HTMLElement,
-  points: MapPoints,
-  loadCell: (column: number, row: number, size: number, detail: Detail) => Promise<string>,
+  source: WorldSource,
   onStatus: (status: WorldStatus) => void,
   onPick: (picked: Picked | null) => void,
-  start: { x: number; y: number },
+  start: { x: number; y: number; z?: number; yaw?: number; pitch?: number },
 ): WorldHandle {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    reversedDepthBuffer: true,
+    powerPreference: 'high-performance',
+  });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -241,57 +210,8 @@ export function mountWorld(
   water.position.y = -0.6;
   scene.add(water);
 
-  // Every entity as a point: the city in the distance.
-  const cloud = new Float32Array(points.count * 3);
-  const tints = new Float32Array(points.count * 3);
-  const tint = new THREE.Color();
-  for (let index = 0; index < points.count; index++) {
-    const x = at(points.positions, index * 3);
-    const y = at(points.positions, index * 3 + 1);
-    const z = at(points.positions, index * 3 + 2);
-    cloud.set([x, z, -y], index * 3);
-    tint.setHSL(0.6 - Math.min(Math.max(z / 300, 0), 1) * 0.45, 0.25, 0.42);
-    tints.set([tint.r, tint.g, tint.b], index * 3);
-  }
-  const cloudGeometry = new THREE.BufferGeometry();
-  cloudGeometry.setAttribute('position', new THREE.BufferAttribute(cloud, 3));
-  cloudGeometry.setAttribute('color', new THREE.BufferAttribute(tints, 3));
-  const cloudMaterial = new THREE.PointsMaterial({ size: 1.6, vertexColors: true, sizeAttenuation: true });
-  // Points inside the loaded cells are hidden: the real models stand there.
-  const none = (): Extent => ({ min: new THREE.Vector2(1, 1), max: new THREE.Vector2(0, 0) });
-  /** What each detail covers: what is coarser is hidden there. */
-  const covered: Record<Detail, Extent> = { high: none(), low: none(), far: none() };
-  /** The whole extent of the loaded cells, for the points. */
-  const coveredByAny = none();
-  cloudMaterial.onBeforeCompile = (shader) => {
-    hideInside(shader, coveredByAny, 'position');
-    // Close by, a point stays a point.
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <logdepthbuf_vertex>',
-      `gl_PointSize = min(gl_PointSize, 4.0);
-#include <logdepthbuf_vertex>`,
-    );
-  };
-  const cloudPoints = new THREE.Points(cloudGeometry, cloudMaterial);
-  scene.add(cloudPoints);
-
-  /** Materials of the stand-ins: copies that leave out what a finer detail covers. */
-  const standIns = new Map<string, THREE.Material>();
-  function materialFor(material: THREE.Material, detail: Detail): THREE.Material {
-    if (detail === 'high') return material;
-    const key = `${detail}:${material.uuid}`;
-    let copy = standIns.get(key);
-    if (!copy) {
-      copy = material.clone();
-      const extent = covered[detail === 'low' ? 'high' : 'low'];
-      copy.onBeforeCompile = (shader) =>
-        hideInside(shader, extent, '(modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz');
-      // Programs are shared by source: each detail reads its own extent.
-      copy.customProgramCacheKey = () => `stand-in:${detail}`;
-      standIns.set(key, copy);
-    }
-    return copy;
-  }
+  const models = new WorldModels(renderer, source);
+  scene.add(models.group);
 
   // Render modes: one material for everything, with the sky, the sea and the points put away.
   const clay = new THREE.MeshStandardMaterial({ color: 0xb0b0b0, roughness: 0.9 });
@@ -303,7 +223,6 @@ export function mountWorld(
     else if (mode === 'wireframe') scene.overrideMaterial = wire;
     const plain = mode === 'lit';
     plainMode = plain;
-    cloudPoints.visible = plain;
     water.visible = plain && waterShown;
     light();
   }
@@ -371,7 +290,6 @@ export function mountWorld(
     if (!plainMode) scene.background = new THREE.Color(0x121212);
     else if (thick) scene.background = fog.color;
     else scene.background = night ? new THREE.Color(0x0b1424) : null;
-    cloudMaterial.color.setScalar(0.3 + 0.7 * day);
     sunDirection.copy(direction);
     lightGlow.visible = elevation < 0.25;
   }
@@ -545,32 +463,16 @@ export function mountWorld(
       ),
       camera,
     );
-    const groups = [...cells.values()].filter((value): value is THREE.Group => value !== 'loading');
-    const hits = raycaster.intersectObjects(groups, true);
-    for (const hit of hits) {
-      const { object, instanceId } = hit;
-      if (!(object instanceof THREE.InstancedMesh) || instanceId === undefined) continue;
-      const placed: unknown = object.userData['placed'];
-      const detail: unknown = object.userData['detail'];
-      if (!Array.isArray(placed) || (detail !== 'high' && detail !== 'low' && detail !== 'far')) continue;
-      const name: unknown = object.userData['name'];
-      const matrix: unknown = placed[instanceId];
-      if (typeof name !== 'string' || !(matrix instanceof THREE.Matrix4)) continue;
-      const at3 = new THREE.Vector3().setFromMatrixPosition(matrix);
-      // A stand-in put away under finer cells is not what one sees.
-      if (detail !== 'high') {
-        const extent = covered[detail === 'low' ? 'high' : 'low'];
-        if (at3.x >= extent.min.x && at3.x <= extent.max.x && at3.z >= extent.min.y && at3.z <= extent.max.y) continue;
-      }
-      const instance = new THREE.Matrix4();
-      object.getMatrixAt(instanceId, instance);
-      const own: unknown = object.geometry;
-      if (own instanceof THREE.BufferGeometry) {
-        if (!own.boundingBox) own.computeBoundingBox();
-        if (own.boundingBox) marker.box.copy(own.boundingBox).applyMatrix4(instance);
-        marker.visible = true;
-      }
-      onPick({ name, x: at3.x, y: -at3.z, z: at3.y, distance: hit.distance, detail });
+    const hit = models.pick(raycaster);
+    const info = hit ? infos.get(hit.instance.id) : undefined;
+    if (hit && info) {
+      const matrix = new THREE.Matrix4().fromArray(Array.from(hit.instance.matrix));
+      const { centre, radius } = hit.model;
+      marker.box
+        .setFromCenterAndSize(centre, new THREE.Vector3(1, 1, 1).multiplyScalar(radius * 1.2))
+        .applyMatrix4(matrix);
+      marker.visible = true;
+      onPick({ ...info(), distance: hit.distance });
       return;
     }
     marker.visible = false;
@@ -586,237 +488,245 @@ export function mountWorld(
   renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
 
   function teleport(x: number, y: number, view: { z?: number; yaw?: number; pitch?: number } = {}) {
-    camera.position.set(x, view.z ?? groundNear(points, x, y) + 35, -y);
+    camera.position.set(x, view.z ?? source.groundAt(x, y) + 35, -y);
     camera.rotation.set(view.pitch ?? -0.25, view.yaw ?? 0, 0);
+    // What was asked for elsewhere can wait.
+    models.forget();
   }
-  teleport(start.x, start.y);
-
   // Streaming.
-  let rings = 1;
-  let farShown = true;
+  let scale = 1;
+  let tree: Tree | null = null;
+  let expanded = new Uint8Array(0);
+  /** Matrices of the nodes drawn so far. */
+  const matrices = new Map<number, Float32Array>();
+  const cells = new Map<string, CellState>();
   /** When a cell that failed may be asked for again. */
   const retryAt = new Map<string, number>();
-  const cells = new Map<string, THREE.Group | 'loading'>();
-  const templates = new Map<string, Promise<LoadedModel>>();
+  /** What a placement drawn is, by its number, for picking. */
+  const infos = new Map<unknown, () => Omit<Picked, 'distance'>>();
+  let placements = 0;
+  let nextId = 0;
   let fetching: string | null = null;
   let error: string | null = null;
   /** Set when the view goes: work still in flight stops there. */
   const life = { disposed: false };
   const gone = () => life.disposed;
+  teleport(start.x, start.y, start);
 
-  type Place = { column: number; row: number; size: number; detail: Detail };
-  const keyOf = ({ column, row, detail }: Place) => `${detail}:${column},${row}`;
-  /** The square each cell on screen covers. */
-  const places = new Map<string, Place>();
+  function setTree(next: Tree) {
+    tree = next;
+    expanded = new Uint8Array(next.count);
+    // Cells number their placements after the nodes.
+    nextId = next.count;
+  }
 
-  async function buildCell(key: string, place: Place) {
-    const manifest = await loadCell(place.column, place.row, place.size, place.detail);
-    if (gone()) return;
-    const response = await fetch(convertFileSrc(manifest));
-    const json: unknown = await response.json();
-    const models: unknown = typeof json === 'object' && json !== null ? Reflect.get(json, 'models') : null;
-    const group = new THREE.Group();
-    if (gone() || !cells.has(key)) return;
-    // The cell shows at once and fills in as its models arrive.
-    cells.set(key, group);
-    scene.add(group);
-    hideLoaded();
-    if (!Array.isArray(models)) return;
-    // Placements by model: each model is loaded once (a few at a time, for every cell together), then placed.
-    const byModel = new Map<string, { name: string; matrices: number[][] }>();
-    for (const part of models.filter(isPart)) {
-      const known = byModel.get(part.glb);
-      if (known) known.matrices.push(part.matrix);
-      else byModel.set(part.glb, { name: part.name, matrices: [part.matrix] });
+  /** The model of a node: ready to draw, on its way (null), or none ('missing'). */
+  function modelOf(node: number): Model | 'missing' | null {
+    const model = models.get(tree?.offset[node] ?? -1);
+    if (!model || model.state === 'loading') return null;
+    return model.state === 'ready' ? model : 'missing';
+  }
+
+  function matrixOf(node: number): Float32Array {
+    let matrix = matrices.get(node);
+    if (!matrix && tree) {
+      const { place } = tree;
+      const part = (index: number) => place[node * 10 + index] ?? 0;
+      matrix = new Float32Array(16);
+      new THREE.Matrix4()
+        .compose(
+          new THREE.Vector3(part(0), part(1), part(2)),
+          new THREE.Quaternion(part(3), part(4), part(5), part(6)),
+          new THREE.Vector3(part(7), part(8), part(9)),
+        )
+        .toArray(matrix);
+      matrices.set(node, matrix);
     }
-    // Not awaited: the next cell is fetched while these models load.
-    void Promise.all(
-      [...byModel].map(async ([glb, { name, matrices }]) => {
-        let template = templates.get(glb);
-        if (!template) {
-          template = queued(() => loadGlb(glb, []).then(shrink));
-          templates.set(glb, template);
-        }
-        const loaded = await template.catch(() => null);
-        // The cell may have been dropped meanwhile.
-        if (!loaded || gone() || cells.get(key) !== group) return;
-        // One instanced mesh per mesh of the model, for all its placements in the cell: a draw call each, not one
-        // per placement (a block has thousands).
-        loaded.scene.updateMatrixWorld(true);
-        const placements = matrices.map((matrix) => new THREE.Matrix4().fromArray(matrix));
-        loaded.scene.traverse((object) => {
-          if (!(object instanceof THREE.Mesh) || object instanceof THREE.SkinnedMesh) return;
-          const geometry: unknown = object.geometry;
-          const material: unknown = object.material;
-          if (!(geometry instanceof THREE.BufferGeometry)) return;
-          const materials = Array.isArray(material) ? material : [material];
-          if (!materials.every((item): item is THREE.Material => item instanceof THREE.Material)) return;
-          const drawn = materials.map((item) => materialFor(item, place.detail));
-          const instanced = new THREE.InstancedMesh(
-            geometry,
-            Array.isArray(material) ? drawn : drawn[0],
-            placements.length,
-          );
-          instanced.userData['name'] = name;
-          instanced.userData['detail'] = place.detail;
-          instanced.userData['placed'] = placements;
-          const local = object.matrixWorld;
-          placements.forEach((placement, index) => {
-            instanced.setMatrixAt(index, new THREE.Matrix4().multiplyMatrices(placement, local));
-          });
-          instanced.instanceMatrix.needsUpdate = true;
-          instanced.computeBoundingSphere();
-          // Nothing here moves.
-          instanced.matrixAutoUpdate = false;
-          instanced.matrixWorldAutoUpdate = false;
-          if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-          instanced.userData['size'] =
-            (geometry.boundingSphere?.radius ?? 1) *
-            Math.max(...placements.map((item) => item.getMaxScaleOnAxis()), 0.01);
-          group.add(instanced);
-        });
-      }),
+    return matrix ?? new Float32Array(16);
+  }
+
+  const cellKey = (detail: Detail, column: number, row: number) => `${detail}:${column},${row}`;
+
+  /** Cells drawn up close that are whole, worked out once a round. */
+  const whole = new Map<string, boolean>();
+  function closeUpReady(node: number): boolean {
+    if (!tree) return false;
+    const x = tree.place[node * 10] ?? 0;
+    const z = tree.place[node * 10 + 2] ?? 0;
+    const key = cellKey('high', Math.floor(x / 128), Math.floor(-z / 128));
+    let known = whole.get(key);
+    if (known === undefined) {
+      known = false;
+      whole.set(key, known);
+    }
+    return known;
+  }
+
+  // Placements out of sight are left out one by one: through a wider view than the camera's, which turns meanwhile.
+  const wide = new THREE.PerspectiveCamera();
+  const frustum = new THREE.Frustum();
+  const sphere = new THREE.Sphere();
+  const spot = new THREE.Vector3();
+  function inSight(model: Model, matrix: ArrayLike<number>, distance: number): boolean {
+    // The scale, from the first column: near enough for a sphere.
+    const size = Math.max(
+      Math.hypot(matrix[0] ?? 1, matrix[1] ?? 0, matrix[2] ?? 0),
+      Math.hypot(matrix[4] ?? 0, matrix[5] ?? 1, matrix[6] ?? 0),
+      Math.hypot(matrix[8] ?? 0, matrix[9] ?? 0, matrix[10] ?? 1),
     );
+    const radius = model.radius * size;
+    if (radius / Math.max(distance - radius, 0.01) < SEEN) return false;
+    const [cx, cy, cz] = [model.centre.x, model.centre.y, model.centre.z];
+    sphere.center.set(
+      (matrix[0] ?? 0) * cx + (matrix[4] ?? 0) * cy + (matrix[8] ?? 0) * cz + (matrix[12] ?? 0),
+      (matrix[1] ?? 0) * cx + (matrix[5] ?? 0) * cy + (matrix[9] ?? 0) * cz + (matrix[13] ?? 0),
+      (matrix[2] ?? 0) * cx + (matrix[6] ?? 0) * cy + (matrix[10] ?? 0) * cz + (matrix[14] ?? 0),
+    );
+    sphere.radius = radius;
+    return frustum.intersectsSphere(sphere);
   }
 
-  /** Model loads in flight, and those waiting: a city block holds hundreds of models, and loading them all at once
-   * runs the view out of memory. */
-  let running = 0;
-  const waiting: (() => void)[] = [];
-  function queued<T>(job: () => Promise<T>): Promise<T> {
-    return new Promise<T>((resolve, reject) => {
-      const start = () => {
-        running++;
-        job()
-          .then(resolve, reject)
-          .finally(() => {
-            running--;
-            waiting.shift()?.();
-          });
-      };
-      if (running < 4) start();
-      else waiting.push(start);
+  /** Works out what is drawn from here, and what is missing. */
+  function update() {
+    if (!tree) return;
+    wide.copy(camera);
+    wide.fov = Math.min(camera.fov + 30, 130);
+    wide.far = camera.far;
+    wide.updateProjectionMatrix();
+    wide.updateMatrixWorld(true);
+    frustum.setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(wide.projectionMatrix, wide.matrixWorldInverse),
+    );
+    whole.clear();
+    models.forget();
+    infos.clear();
+    const { offset, level } = tree;
+    // Cells first: whether everything seen from here of each is there.
+    for (const [key, { parts }] of cells) {
+      if (!parts) continue;
+      let all = true;
+      for (const item of parts) {
+        item.away = spot.set(item.x, item.y, item.z).distanceTo(camera.position);
+        const { part, away } = item;
+        if (away > part.far * scale || away < part.near * scale) continue;
+        const state = models.get(part.model)?.state;
+        if (state === 'ready' || state === 'missing') continue;
+        all = false;
+        models.want(part.model, 1 + away / Math.max(part.far, 40), false);
+      }
+      whole.set(key, all);
+    }
+    const draw = (model: Model, instance: Instance, info: () => Omit<Picked, 'distance'>) => {
+      model.next.push(instance);
+      infos.set(instance.id, info);
+    };
+    select(tree, camera.position, scale, expanded, {
+      ready: (node) => modelOf(node) !== null,
+      want: (node, priority) => {
+        // The coarsest first: the whole world, then the rest.
+        const coarse = (level[node] ?? 0) >= 4 ? -100 : 0;
+        models.want(offset[node] ?? -1, coarse + priority, (level[node] ?? 0) >= 2);
+      },
+      closeUpReady,
+      show: (node, distance) => {
+        const model = modelOf(node);
+        if (!model || model === 'missing') return;
+        const matrix = matrixOf(node);
+        if (!inSight(model, matrix, distance)) return;
+        draw(model, { id: node, matrix }, () => ({
+          name: model.name,
+          x: matrix[12] ?? 0,
+          y: -(matrix[14] ?? 0),
+          z: matrix[13] ?? 0,
+          detail: detailOf(level[node] ?? 0),
+        }));
+      },
     });
+    for (const { parts, detail } of cells.values()) {
+      for (const { part, instance, x, y, z, away } of parts ?? []) {
+        if (away > part.far * scale || away < part.near * scale) continue;
+        // Its stand-in is still drawn.
+        if (part.parent !== null && expanded[part.parent] !== 1) continue;
+        const model = models.get(part.model);
+        if (model?.state !== 'ready' || !inSight(model, instance.matrix, away)) continue;
+        draw(model, instance, () => ({ name: model.name, x, y: -z, z: y, detail }));
+      }
+    }
+    models.flush(performance.now());
+    placements = infos.size;
   }
 
-  /** Fetches the nearest missing cell, one at a time; drops the far ones. */
-  async function stream() {
-    if (fetching || gone()) return;
-    const levels = [{ detail: 'high' as Detail, size: CELL, rings }, ...(farShown ? FAR_CELLS : [])];
-    // What is near first, then the stand-ins, each level from the camera outwards.
-    const wanted: Place[] = [];
-    for (const level of levels) {
-      const column = Math.floor(camera.position.x / level.size);
-      const row = Math.floor(-camera.position.z / level.size);
-      const squares: (Place & { away: number })[] = [];
-      for (let dx = -level.rings; dx <= level.rings; dx++) {
-        for (let dy = -level.rings; dy <= level.rings; dy++) {
-          squares.push({
-            column: column + dx,
-            row: row + dy,
-            size: level.size,
-            detail: level.detail,
-            away: dx * dx + dy * dy,
-          });
+  const awayFromCell = (cell: { column: number; row: number; size: number }) => {
+    const x = camera.position.x;
+    const y = -camera.position.z;
+    const dx = Math.max(cell.column * cell.size - x, 0, x - (cell.column + 1) * cell.size);
+    const dy = Math.max(cell.row * cell.size - y, 0, y - (cell.row + 1) * cell.size);
+    return Math.hypot(dx, dy);
+  };
+
+  /** Reads the nearest cell missing, one at a time; drops the far ones. */
+  async function askCell() {
+    for (const [key, cell] of cells) {
+      const kind = CELLS.find((item) => item.detail === cell.detail);
+      if (cell.parts && kind && awayFromCell(cell) > kind.drop * Math.max(scale, 1)) cells.delete(key);
+    }
+    if (fetching || !tree || gone()) return;
+    const now = performance.now();
+    for (const { detail, size, within } of CELLS) {
+      const reach = within * (detail === 'high' ? scale : 1);
+      const [column, row] = [Math.floor(camera.position.x / size), Math.floor(-camera.position.z / size)];
+      const rings = Math.ceil(reach / size);
+      let nearest: { column: number; row: number; size: number } | null = null;
+      for (let dx = -rings; dx <= rings; dx++) {
+        for (let dy = -rings; dy <= rings; dy++) {
+          const cell = { column: column + dx, row: row + dy, size };
+          const key = cellKey(detail, cell.column, cell.row);
+          if (cells.has(key) || (retryAt.get(key) ?? 0) > now || awayFromCell(cell) > reach) continue;
+          if (!nearest || awayFromCell(cell) < awayFromCell(nearest)) nearest = cell;
         }
       }
-      wanted.push(...squares.sort((a, b) => a.away - b.away));
+      if (nearest) {
+        await readCell(nearest.column, nearest.row, size, detail);
+        return;
+      }
     }
-    for (const [key, value] of cells) {
-      const place = places.get(key);
-      const level = place && levels.find((item) => item.detail === place.detail);
-      const gone2 =
-        !place ||
-        !level ||
-        Math.abs(place.column - Math.floor(camera.position.x / place.size)) > level.rings + 1 ||
-        Math.abs(place.row - Math.floor(-camera.position.z / place.size)) > level.rings + 1;
-      if (!gone2) continue;
-      if (value !== 'loading') scene.remove(value);
-      cells.delete(key);
-      places.delete(key);
-      hideLoaded();
-    }
-    const now = performance.now();
-    const next = wanted.find((place) => !cells.has(keyOf(place)) && (retryAt.get(keyOf(place)) ?? 0) < now);
-    if (!next) return;
-    const key = keyOf(next);
-    cells.set(key, 'loading');
-    places.set(key, next);
-    fetching = `${next.column}, ${next.row}${next.detail === 'high' ? '' : ` (${next.detail})`}`;
+  }
+
+  async function readCell(column: number, row: number, size: number, detail: Detail) {
+    const key = cellKey(detail, column, row);
+    const state: CellState = { column, row, size, detail, parts: null };
+    cells.set(key, state);
+    fetching = { high: 'close up', low: 'the district', far: 'the skyline' }[detail];
     try {
-      await buildCell(key, next);
+      const response = await fetch(convertFileSrc(await source.cell(column, row, size, detail)));
+      const json: unknown = await response.json();
+      const list: unknown = typeof json === 'object' && json !== null ? Reflect.get(json, 'models') : null;
+      if (gone()) return;
+      state.parts = (Array.isArray(list) ? list : []).filter(isCellPart).map((part) => ({
+        part,
+        instance: { id: nextId++, matrix: part.matrix },
+        x: part.matrix[12] ?? 0,
+        y: part.matrix[13] ?? 0,
+        z: part.matrix[14] ?? 0,
+        away: Infinity,
+      }));
       error = null;
     } catch (failure) {
       error = String(failure);
       cells.delete(key);
-      places.delete(key);
       // Not again at once: the cells after it get their turn.
       retryAt.set(key, performance.now() + 30_000);
     } finally {
       fetching = null;
     }
   }
-  /** The extent of the loaded cells, where what is coarser gives way to them. */
-  function hideLoaded() {
-    const shown = [...cells]
-      .filter(([, value]) => value !== 'loading')
-      .flatMap(([key]) => {
-        const place = places.get(key);
-        return place ? [place] : [];
-      });
-    const cover = (extent: Extent, list: Place[]) => {
-      if (list.length === 0) {
-        extent.min.set(1, 1);
-        extent.max.set(0, 0);
-        return;
-      }
-      // three.js x is RAGE x; three.js z is minus RAGE y.
-      extent.min.set(
-        Math.min(...list.map((place) => place.column * place.size)),
-        Math.min(...list.map((place) => -(place.row + 1) * place.size)),
-      );
-      extent.max.set(
-        Math.max(...list.map((place) => (place.column + 1) * place.size)),
-        Math.max(...list.map((place) => -place.row * place.size)),
-      );
-    };
-    for (const detail of ['high', 'low', 'far'] as const) {
-      cover(
-        covered[detail],
-        shown.filter((place) => place.detail === detail),
-      );
-    }
-    cover(
-      coveredByAny,
-      shown.filter((place) => place.detail !== 'far'),
-    );
-  }
-
-  const spot = new THREE.Vector3();
-  /** Puts away what is too small to be seen from here: most of a city is small things. */
-  function cull() {
-    for (const value of cells.values()) {
-      if (value === 'loading') continue;
-      for (const mesh of value.children) {
-        if (!(mesh instanceof THREE.InstancedMesh)) continue;
-        const size: unknown = mesh.userData['size'];
-        const placed: unknown = mesh.userData['placed'];
-        if (typeof size !== 'number' || !Array.isArray(placed)) continue;
-        // Its instances are all over the cell: the nearest one tells.
-        const reach = size / SEEN + size;
-        mesh.visible = placed.some(
-          (item) =>
-            item instanceof THREE.Matrix4 && spot.setFromMatrixPosition(item).distanceTo(camera.position) < reach,
-        );
-      }
-    }
-  }
 
   const streamer = window.setInterval(() => {
-    cull();
-    void stream();
+    update();
+    models.pump();
+    void askCell();
     for (const layer of shapeLayers.values()) void streamShapes(layer);
-  }, 300);
+  }, 160);
 
   let frameId = 0;
   let last = performance.now();
@@ -853,18 +763,19 @@ export function mountWorld(
     if (now - statusAt > 250) {
       statusAt = now;
       const heading = ((((-camera.rotation.y * 180) / Math.PI) % 360) + 360) % 360;
-      let loaded = 0;
-      for (const value of cells.values()) if (value !== 'loading') loaded++;
+      const counts = models.counts;
       onStatus({
         x: camera.position.x,
         y: -camera.position.z,
         z: camera.position.y,
         heading,
         fps,
-        loaded,
-        waiting: [...cells.values()].filter((value) => value === 'loading').length,
+        models: counts.ready,
+        placed: placements,
+        waiting: counts.waiting,
+        calls: counts.calls,
         fetching,
-        error,
+        error: error ?? models.error,
       });
     }
   }
@@ -881,9 +792,7 @@ export function mountWorld(
     setRoads: (buffer) => fill(roadLines, buffer ? readRoads(buffer, true) : null, 0.6),
     setLights: (buffer) => fill(lightPoints, buffer ? readLights(buffer, true) : null, 0),
     setShapes,
-    setFar(shown) {
-      farShown = shown;
-    },
+    setTree,
     view: () => ({
       x: camera.position.x,
       y: -camera.position.z,
@@ -899,7 +808,7 @@ export function mountWorld(
       speed = next;
     },
     setDetail(next) {
-      rings = Math.min(Math.max(Math.round(next), 1), 4);
+      scale = Math.min(Math.max(next, 0.25), 4);
     },
     teleport,
     dispose() {
@@ -909,9 +818,7 @@ export function mountWorld(
       observer.disconnect();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
-      cloudGeometry.dispose();
-      cloudMaterial.dispose();
-      for (const material of standIns.values()) material.dispose();
+      models.dispose();
       for (const layer of shapeLayers.values()) for (const piece of layer.shown.values()) dropShape(piece);
       roadLines.geometry.dispose();
       roadMaterial.dispose();

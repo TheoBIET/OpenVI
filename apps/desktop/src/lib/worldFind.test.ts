@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { countModels, findModels, placementsOf } from './worldFind.ts';
+import { countModels, findModels, groundNear, placementsOf } from './worldFind.ts';
 
 const names = ['prop_bench_01', 'prop_bench_01_worn', 'lamp', 'bench_unused'];
 const models = new Uint32Array([0, 2, 1, 0, 2]);
@@ -15,6 +15,11 @@ test('models are found by the words of their name, when they stand somewhere', (
   ]);
   assert.equal(findModels(names, counts, 'bench', 1).length, 1);
   assert.deepEqual(findModels(names, counts, '  ', 10), []);
+});
+
+test('the ground is the middle of what stands around', () => {
+  assert.equal(groundNear(positions, 0, 0), 3);
+  assert.equal(groundNear(positions, 5000, 0), 0);
 });
 
 test('placements come nearest first', () => {

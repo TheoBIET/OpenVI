@@ -3,12 +3,14 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
-use openvi_formats::area::{Area, Cell, CellAt, Detail, InteriorScene, interior_scene, map_area, map_cell};
+use openvi_formats::area::{self, Area, Cell, CellAt, Detail, InteriorScene, interior_scene, map_area, map_cell};
+use openvi_formats::batches;
 use openvi_formats::ground::{self, Grid, Ground};
 use openvi_formats::map::{Interior, MAP_ARCHIVE, MapSummary, map_index};
 use openvi_formats::names;
 use openvi_formats::shapes::{self, ShapeKind};
 use openvi_formats::weather::{self, WEATHER_ARCHIVE, Weather};
+use openvi_formats::world;
 use serde::Serialize;
 use tauri::AppHandle;
 use tauri::ipc::Response;
@@ -164,6 +166,46 @@ fn shape_bytes(found: &[shapes::Shape]) -> Vec<u8> {
     bytes
 }
 
+/// The tree of the world (64 bytes a node, see `world::Tree::bytes`), with what prop batches place found on the way.
+/// The first call reads every map file three times (counted as `catalog-progress`): minutes.
+#[tauri::command]
+pub async fn world_tree(app: AppHandle, root: PathBuf) -> Result<Response, String> {
+    job::run(app, root, |job| {
+        job.scan(&[MAP_ARCHIVE])?;
+        let counting = job.reporter.clone();
+        let tree = world::tree(&job.root, &job.work, move |done, total| {
+            counting.count("Linking the world's levels of detail", done, total);
+        })?;
+        let counting = job.reporter.clone();
+        batches::find(&job.root, &job.work, move |done, total| {
+            counting.count("Finding the vegetation and the distant city", done, total);
+        })?;
+        Ok(tree.bytes())
+    })
+    .await
+    .map(Response::new)
+}
+
+/// Models of the world baked for the GPU, by key (see `area::world_models`); `far` ones with smaller textures.
+#[tauri::command]
+pub async fn world_models(app: AppHandle, root: PathBuf, keys: Vec<u64>, far: Vec<bool>) -> Result<Response, String> {
+    job::run(app, root, move |job| {
+        area::world_models(&job.root, &job.work, &keys[..keys.len().min(256)], &far)
+    })
+    .await
+    .map(Response::new)
+}
+
+/// Baked textures by key (see `area::world_textures`).
+#[tauri::command]
+pub async fn world_textures(app: AppHandle, root: PathBuf, keys: Vec<String>) -> Result<Response, String> {
+    job::run(app, root, move |job| {
+        Ok(area::world_textures(&job.work, &keys[..keys.len().min(512)]))
+    })
+    .await
+    .map(Response::new)
+}
+
 /// The game's weathers, through the day.
 #[tauri::command]
 pub async fn map_weathers(app: AppHandle, root: PathBuf) -> Result<Vec<Weather>, String> {
@@ -244,10 +286,7 @@ pub async fn map_cell_preview(
 ) -> Result<Cell, String> {
     let root = index::canonical_root(&root)?;
     let work = index::work_dir(&app)?;
-    let reporter = Reporter::new(app);
     blocking(move || {
-        let _one = CELLS.lock().unwrap_or_else(|poison| poison.into_inner());
-        let counting = reporter.clone();
         map_cell(
             &root,
             &work,
@@ -256,10 +295,6 @@ pub async fn map_cell_preview(
                 row,
                 size: size.clamp(32.0, 4096.0),
                 detail,
-            },
-            900,
-            move |done, total| {
-                counting.count(format!("Exporting the models of cell {column}, {row}"), done, total);
             },
         )
     })

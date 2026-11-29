@@ -11,12 +11,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sixng_core::export::{Workspace, export_many};
 use sixng_core::resource::Resource;
 
 use crate::map::{MAP_ARCHIVE, map_index};
 use crate::model::{options, stores_version, version};
+use crate::shelf::Shelf;
 
 /// An area put together in 3D.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -45,8 +47,30 @@ struct Placed {
     matrix: [f32; 16],
 }
 
+/// A model of a cell of the world: placed, and when it is drawn.
+#[derive(Serialize)]
+struct PlacedInCell {
+    /// Its key ([`Shelf`]).
+    model: u64,
+    matrix: [f32; 16],
+    /// Drawn between these, metres.
+    near: f32,
+    far: f32,
+    /// The node of the tree that stands for it ([`crate::world`]): it is drawn once that one has given way.
+    parent: Option<u32>,
+}
+
+/// What is kept of a model for a cell.
+struct InCell {
+    offset: u64,
+    transform: sixng_core::meta7a::GltfTransform,
+    near: f32,
+    far: f32,
+    parent: Option<u32>,
+}
+
 /// Column-major matrix of a translation, a rotation (quaternion x, y, z, w) and a scale.
-fn compose(translation: [f32; 3], rotation: [f32; 4], scale: [f32; 3]) -> [f32; 16] {
+pub(crate) fn compose(translation: [f32; 3], rotation: [f32; 4], scale: [f32; 3]) -> [f32; 16] {
     let [x, y, z, w] = rotation;
     let (x2, y2, z2) = (x + x, y + y, z + z);
     let (xx, xy, xz) = (x * x2, x * y2, x * z2);
@@ -136,7 +160,7 @@ impl Detail {
     }
 }
 
-/// The GLB of each resource of `archive` at `offsets`, exporting the ones not exported yet in one batch
+/// The GLB of each model of these keys ([`Shelf`]), exporting the ones not exported yet in one batch
 /// (`progress` counts them).
 fn model_glbs(
     workspace: &Workspace,
@@ -147,23 +171,41 @@ fn model_glbs(
 ) -> Result<HashMap<u64, PathBuf>> {
     crate::model::prune_stale_exports(game_root, work_dir);
     let archive = workspace.resolve(MAP_ARCHIVE)?;
-    let index = crate::index_cache::load(&workspace.index_dir(), MAP_ARCHIVE)?;
+    let shelf = Shelf::load(&workspace.index_dir())?;
     let out = work_dir
         .join("models")
         .join(format!("{}_{}", version(&archive.path), stores_version(game_root)));
     let known_path = out.join("glbs.json");
-    let mut known: BTreeMap<u64, PathBuf> = std::fs::read(&known_path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    known.retain(|_, glb| glb.is_file());
-    let wanted: Vec<&sixng_core::scan::Entry> = index
-        .entries
-        .iter()
-        .filter(|entry| offsets.contains(&entry.off) && !known.contains_key(&entry.off))
+    type Known = (PathBuf, BTreeMap<u64, PathBuf>);
+    static MEMORY: std::sync::OnceLock<std::sync::Mutex<Option<Known>>> = std::sync::OnceLock::new();
+    let mut held = MEMORY
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    if held.as_ref().is_none_or(|(path, _)| *path != known_path) {
+        let read = std::fs::read(&known_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        *held = Some((known_path.clone(), read));
+    }
+    let Some((_, known)) = held.as_mut() else {
+        anyhow::bail!("the exported models are not known");
+    };
+    let mut wanted_offsets: HashSet<u64> = HashSet::new();
+    for offset in offsets {
+        if !known.get(offset).is_some_and(|glb| glb.is_file()) {
+            known.remove(offset);
+            wanted_offsets.insert(*offset);
+        }
+    }
+    let wanted: Vec<(u64, sixng_core::scan::Entry)> = wanted_offsets
+        .into_iter()
+        .filter_map(|key| Some((key, shelf.entry(key)?)))
         .collect();
+    let changed = !wanted.is_empty();
     let progress = Arc::new(progress);
-    let mut left = wanted;
+    let mut left: Vec<&(u64, sixng_core::scan::Entry)> = wanted.iter().collect();
     // Without force first (textures decoded for other models are kept); force only what that left without a GLB.
     for force in [false, true] {
         if left.is_empty() {
@@ -173,28 +215,31 @@ fn model_glbs(
         let report = Arc::clone(&progress);
         let items = export_many(
             &archive,
-            &left,
+            &left.iter().map(|(_, entry)| entry).collect::<Vec<_>>(),
             &options(&out, force)?,
             Arc::new(move |_, done, _| report(done, total)),
         )?;
         let by_id: HashMap<&str, &sixng_core::export::ExportedItem> =
             items.iter().map(|item| (item.id.as_str(), item)).collect();
         let mut again = Vec::new();
-        for entry in left {
+        for wanted in left {
+            let (key, entry) = wanted;
             let glb = by_id
                 .get(entry.id.as_str())
                 .and_then(|item| item.files.iter().find(|file| file.ends_with("model.glb")));
             match glb {
                 Some(file) => {
-                    known.insert(entry.off, out.join(file.split('/').collect::<PathBuf>()));
+                    known.insert(*key, out.join(file.split('/').collect::<PathBuf>()));
                 }
-                None => again.push(entry),
+                None => again.push(wanted),
             }
         }
         left = again;
     }
-    std::fs::create_dir_all(&out)?;
-    std::fs::write(&known_path, serde_json::to_vec(&known)?)?;
+    if changed {
+        std::fs::create_dir_all(&out)?;
+        std::fs::write(&known_path, serde_json::to_vec(known)?)?;
+    }
     Ok(offsets
         .iter()
         .filter_map(|offset| known.get(offset).map(|glb| (*offset, glb.clone())))
@@ -204,14 +249,9 @@ fn model_glbs(
 /// One entity kept for an area or a cell: its sort key (a distance), model offset, name and glTF transform.
 type Kept = (f32, u64, String, sixng_core::meta7a::GltfTransform);
 
-/// Where the model of an entity is in `levels.rpf`, when it is there.
-fn model_offset(entity: &sixng_core::meta7a::Entity) -> Option<u64> {
-    let hex = entity
-        .model_id
-        .as_deref()?
-        .strip_prefix(MAP_ARCHIVE)?
-        .strip_prefix('@')?;
-    u64::from_str_radix(hex.trim_start_matches("0x"), 16).ok()
+/// The key of the model of an entity ([`Shelf`]), when it is in `levels.rpf`.
+pub(crate) fn model_of(entity: &sixng_core::meta7a::Entity, shelf: &Shelf) -> Option<u64> {
+    shelf.key(entity.model_id.as_deref()?)
 }
 
 /// The entities of the map files whose extent meets `bounds` (`[min x, min y, max x, max y]`, RAGE world
@@ -232,6 +272,7 @@ fn gather(
     let meets = |region: &[f32; 4]| {
         region[0] <= bounds[2] && bounds[0] <= region[2] && region[1] <= bounds[3] && bounds[1] <= region[3]
     };
+    let shelf = Shelf::load(&workspace.index_dir())?;
     let mut found: Vec<Kept> = Vec::new();
     let mut missing = 0;
     for region in index.regions.iter().filter(|region| meets(&region.bounds)) {
@@ -253,7 +294,7 @@ fn gather(
             let Some(key) = keep(&entity) else {
                 continue;
             };
-            match model_offset(&entity) {
+            match model_of(&entity, &shelf) {
                 Some(offset) => found.push((
                     key,
                     offset,
@@ -266,15 +307,6 @@ fn gather(
     }
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
     Ok((found, missing))
-}
-
-/// How far an entity is drawn from, metres; the usual when it leaves that to its archetype.
-fn drawn_from(lod: &serde_json::Value) -> f32 {
-    lod["lod_dist"]
-        .as_f64()
-        .map(|distance| distance as f32)
-        .filter(|distance| distance.is_finite() && *distance > 0.0)
-        .unwrap_or(100.0)
 }
 
 /// The distinct models of `found`, first ones first, at most `max_models`.
@@ -299,16 +331,124 @@ pub struct Cell {
     pub models: usize,
 }
 
-/// Cell `(column, row)` of `size` metres (`[column × size, (column + 1) × size)` in x, the same with rows in y): its
-/// high-detail entities, at most `max_models` models (those drawn from the farthest first), exported once and kept as a manifest
-/// in `<work>/cells/<levels.rpf state>/<size>/`, which later requests read at once.
-pub fn map_cell(
+/// What prop batches place inside `bounds` at `detail`.
+fn batched(
+    workspace: &Workspace,
+    scan: &sixng_core::scan::ArchiveIndex,
+    work_dir: &Path,
+    bounds: [f32; 4],
+    detail: Detail,
+    tree: &crate::world::Tree,
+) -> Result<Vec<InCell>> {
+    /// Most of them a cell: up close they are leaves, by the thousand.
+    const MOST: [usize; 3] = [2500, 5000, 8000];
+    let shelf = Shelf::load(&workspace.index_dir())?;
+    let files = crate::batches::known(work_dir).context("the prop batches were not found yet")?;
+    let archive = workspace.resolve(MAP_ARCHIVE)?;
+    let names = model_names(workspace, &format!("{}_{}", scan.size, scan.mtime));
+    let entries: HashMap<u64, &sixng_core::scan::Entry> = scan
+        .entries
+        .iter()
+        .filter(|entry| entry.sub == "7a")
+        .map(|entry| (entry.off, entry))
+        .collect();
+    let placed = crate::batches::inside(
+        &archive.path,
+        &entries,
+        &files,
+        crate::batches::Wanted {
+            bounds,
+            detail,
+            most: MOST[detail as usize],
+        },
+        |hash| names.get(&hash).map(|(name, _)| name.clone()),
+        |name| {
+            crate::batches::stands_for(name).map_or(0.0, |base| {
+                // Its own distance is where the stand-in takes over.
+                tree.distance(crate::names::hash(&base)).unwrap_or(match detail {
+                    Detail::Far => 400.0,
+                    _ => 120.0,
+                })
+            })
+        },
+    );
+    Ok(placed
+        .into_iter()
+        .filter_map(|model| {
+            let (_, id) = names.get(&model.archetype)?;
+            Some(InCell {
+                offset: shelf.key(id)?,
+                transform: sixng_core::meta7a::GltfTransform {
+                    translation: model.translation,
+                    rotation: model.rotation,
+                    scale: model.scale,
+                },
+                near: model.near,
+                far: model.drawn_from,
+                parent: None,
+            })
+        })
+        .collect())
+}
+
+/// The entities drawn up close inside `bounds`, those of the tree left out.
+fn close_up(
     game_root: &Path,
     work_dir: &Path,
-    at: CellAt,
-    max_models: usize,
-    progress: impl Fn(u64, u64) + Send + Sync + 'static,
-) -> Result<Cell> {
+    scan: &sixng_core::scan::ArchiveIndex,
+    bounds: [f32; 4],
+    tree: &crate::world::Tree,
+) -> Result<Vec<InCell>> {
+    let index = map_index(game_root, work_dir, |_, _, _| {}, |_, _| {})?;
+    let workspace = Workspace::new(game_root, work_dir);
+    let archive = workspace.resolve(MAP_ARCHIVE)?;
+    let names = model_names(&workspace, &format!("{}_{}", scan.size, scan.mtime));
+    let meets = |region: &[f32; 4]| {
+        region[0] <= bounds[2] && bounds[0] <= region[2] && region[1] <= bounds[3] && bounds[1] <= region[3]
+    };
+    let offsets: HashSet<u64> = index
+        .regions
+        .iter()
+        .filter(|region| meets(&region.bounds))
+        .map(|region| region.offset)
+        .collect();
+    let shelf = Shelf::load(&workspace.index_dir())?;
+    let mut found = Vec::new();
+    for entry in scan.entries.iter().filter(|entry| offsets.contains(&entry.off)) {
+        let Ok(resource) = Resource::load_sys(&archive.path, entry) else {
+            continue;
+        };
+        let Some(file) = sixng_core::meta7a::map_file(&resource, &names) else {
+            continue;
+        };
+        for (place, entity) in file.entities.iter().enumerate() {
+            let [x, y, _] = entity.position;
+            let inside = bounds[0] <= x && x < bounds[2] && bounds[1] <= y && y < bounds[3];
+            // Entities left at the origin are not placed in the world (unplaced templates).
+            let unplaced = x.abs() < 1.0 && y.abs() < 1.0;
+            if !inside || unplaced || !Detail::High.shows(entity) || tree.holds(entity) {
+                continue;
+            }
+            let Some(offset) = model_of(entity, &shelf) else {
+                continue;
+            };
+            found.push(InCell {
+                offset,
+                transform: entity.gltf.clone(),
+                near: 0.0,
+                far: tree.drawn_from(entity),
+                parent: tree.stand_in(entry.off, place),
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Cell `(column, row)` of `size` metres (`[column × size, (column + 1) × size)` in x, the same with rows in y): up
+/// close, its entities and what prop batches place; farther, the batched stand-ins (the others are in the tree of
+/// [`crate::world`], which must have been built). Its models are not exported here: the view asks for those it sees.
+/// /// kept as a manifest in `<work>/cells/<levels.rpf state>/`, which later requests read at once.
+pub fn map_cell(game_root: &Path, work_dir: &Path, at: CellAt) -> Result<Cell> {
     let CellAt {
         column,
         row,
@@ -317,11 +457,9 @@ pub fn map_cell(
     } = at;
     let workspace = Workspace::new(game_root, work_dir);
     let scan = crate::index_cache::load(&workspace.index_dir(), MAP_ARCHIVE)?;
-    let folder = work_dir
-        .join("cells")
-        .join(format!("{}_{}", scan.size, scan.mtime))
-        .join(format!("{}{size:.0}_by_distance", detail.folder()));
-    let manifest = folder.join(format!("{column}_{row}.weapon.json"));
+    let state = work_dir.join("cells").join(format!("{}_{}", scan.size, scan.mtime));
+    let folder = state.join(format!("{}{size:.0}_tree3", detail.folder()));
+    let manifest = folder.join(format!("{column}_{row}.cell.json"));
     let cached = std::fs::read(&manifest)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
@@ -333,39 +471,96 @@ pub fn map_cell(
         });
     }
     let (x0, y0) = (column as f32 * size, row as f32 * size);
-    // What is drawn from the farthest comes first: the ground and the walls before what lies on a table.
-    let (found, _) = gather(game_root, work_dir, [x0, y0, x0 + size, y0 + size], detail, |entity| {
-        let [x, y, _] = entity.position;
-        (x0 <= x && x < x0 + size && y0 <= y && y < y0 + size).then(|| -drawn_from(&entity.lod))
-    })?;
-    let kept = first_models(&found, max_models);
-    let kept_set: HashSet<u64> = kept.iter().copied().collect();
-    let glbs = model_glbs(&workspace, game_root, work_dir, &kept, progress)?;
-    let models: Vec<Placed> = found
-        .iter()
-        .filter(|(_, offset, ..)| kept_set.contains(offset))
-        .filter_map(|(_, offset, name, transform)| {
-            Some(Placed {
-                name: name.clone(),
-                glb: glbs.get(offset)?.clone(),
-                matrix: compose(transform.translation, transform.rotation, transform.scale),
-            })
+    let bounds = [x0, y0, x0 + size, y0 + size];
+    let tree = crate::world::tree(game_root, work_dir, |_, _| {})?;
+    let mut found = batched(&workspace, &scan, work_dir, bounds, detail, &tree)?;
+    if detail == Detail::High {
+        found.extend(close_up(game_root, work_dir, &scan, bounds, &tree)?);
+    }
+    // What is drawn from the farthest comes first: walls before what lies on a table.
+    found.sort_by(|a, b| b.far.total_cmp(&a.far));
+    let distinct: HashSet<u64> = found.iter().map(|model| model.offset).collect();
+    let models: Vec<PlacedInCell> = found
+        .into_iter()
+        .map(|model| PlacedInCell {
+            model: model.offset,
+            matrix: compose(
+                model.transform.translation,
+                model.transform.rotation,
+                model.transform.scale,
+            ),
+            near: model.near,
+            far: model.far,
+            parent: model.parent,
         })
         .collect();
     let entities = models.len();
     std::fs::create_dir_all(&folder)?;
     let body = serde_json::json!({
-        "kind": "openvi.assembly",
+        "kind": "openvi.cell",
         "name": format!("cell {column}, {row}"),
-        "distinct": kept.len(),
+        "distinct": distinct.len(),
         "models": models,
     });
     std::fs::write(&manifest, serde_json::to_vec(&body)?)?;
     Ok(Cell {
         manifest,
         entities,
-        models: kept.len(),
+        models: distinct.len(),
     })
+}
+
+/// The models of `levels.rpf` of these keys (see [`Shelf`]), exported and baked when they were not: each its key (f64),
+/// the bytes of its name and of its mesh (u32), the name and the mesh ([`crate::bake::model`]; empty when there is
+/// nothing to draw), each filled up to four bytes. `far` bakes smaller textures.
+pub fn world_models(game_root: &Path, work_dir: &Path, keys: &[u64], far: &[bool]) -> Result<Vec<u8>> {
+    let workspace = Workspace::new(game_root, work_dir);
+    let shelf = Shelf::load(&workspace.index_dir())?;
+    let glbs = model_glbs(&workspace, game_root, work_dir, keys, |_, _| {})?;
+    let meshes: Vec<Vec<u8>> = keys
+        .par_iter()
+        .enumerate()
+        .map(|(at, key)| {
+            let far = far.get(at).copied().unwrap_or(false);
+            glbs.get(key)
+                .and_then(|glb| crate::bake::model(game_root, work_dir, glb, far).ok().flatten())
+                .unwrap_or_default()
+        })
+        .collect();
+    let mut bytes = Vec::with_capacity(meshes.iter().map(Vec::len).sum::<usize>() + keys.len() * 64);
+    let fill = |bytes: &mut Vec<u8>| bytes.resize(bytes.len().next_multiple_of(4), 0);
+    for (key, mesh) in keys.iter().zip(meshes) {
+        let name = shelf.entry(*key).and_then(|entry| entry.name).unwrap_or_default();
+        bytes.extend_from_slice(&(*key as f64).to_le_bytes());
+        bytes.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&(mesh.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(name.as_bytes());
+        fill(&mut bytes);
+        bytes.extend_from_slice(&mesh);
+        fill(&mut bytes);
+    }
+    Ok(bytes)
+}
+
+/// Baked textures by key (16 hex digits): each its size in bytes (u32, 0 when there is none), then its bytes
+/// ([`crate::bake::texture`]), filled up to four.
+pub fn world_textures(work_dir: &Path, keys: &[String]) -> Vec<u8> {
+    let read: Vec<Vec<u8>> = keys
+        .par_iter()
+        .map(|key| {
+            u64::from_str_radix(key, 16)
+                .ok()
+                .and_then(|key| crate::bake::texture(work_dir, key).ok())
+                .unwrap_or_default()
+        })
+        .collect();
+    let mut bytes = Vec::with_capacity(read.iter().map(|one| one.len() + 8).sum());
+    for one in read {
+        bytes.extend_from_slice(&(one.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&one);
+        bytes.resize(bytes.len().next_multiple_of(4), 0);
+    }
+    bytes
 }
 
 /// The area within `radius` metres of `(x, y)` (RAGE world space), at most `max_models` distinct models (the nearest
@@ -505,6 +700,7 @@ pub fn interior_scene(
         .iter()
         .filter(|index| !optional.contains(index))
         .chain(chosen);
+    let shelf = Shelf::load(&workspace.index_dir())?;
     let mut found: Vec<Kept> = Vec::new();
     let mut missing = 0;
     let mut seen = HashSet::new();
@@ -515,7 +711,7 @@ pub fn interior_scene(
         if !Detail::High.shows(entity) {
             continue;
         }
-        match model_offset(entity) {
+        match model_of(entity, &shelf) {
             Some(offset) => found.push((
                 0.0,
                 offset,

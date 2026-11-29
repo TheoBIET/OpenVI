@@ -1,14 +1,27 @@
-import { ArrowLeft, Bookmark, Compass, Layers, MapPin, Mountain, Search, Sun, Trash2, Waves, X } from 'lucide-react';
+import { Bookmark, Compass, Layers, Map as MapIcon, MapPin, Search, Sun, Trash2, Waves, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Outcome } from '../lib/actions';
 import { type CatalogProgress, describeStep, onCatalogProgress } from '../lib/catalog';
-import { CELL, mapCell, mapLights, mapRoads, mapShape, mapShapes, mapWeathers, type ShapeKind } from '../lib/map';
+import {
+  mapCell,
+  mapLights,
+  mapRoads,
+  mapShape,
+  mapShapes,
+  mapWeathers,
+  type ShapeKind,
+  worldModels,
+  worldTextures,
+  worldTree,
+} from '../lib/map';
 import type { MapPoints } from '../lib/mapScene';
 import { forgetPlace, placeText, readPlace, savedPlaces, savePlace } from '../lib/savedPlaces';
 import { type Weather, weatherLabel } from '../lib/weather';
-import { countModels, findModels, placementsOf } from '../lib/worldFind';
+import { countModels, findModels, groundNear, placementsOf } from '../lib/worldFind';
 import type { Picked, WorldHandle, WorldMode, WorldStatus } from '../lib/worldScene';
+import { readTree } from '../lib/worldTree';
+import { keepLastView, type WorldStart } from '../lib/worldView';
 import { CaptureButtons } from './CaptureButtons';
 import { CopyButton, SavedNote } from './copy';
 import { Properties } from './preview';
@@ -42,8 +55,9 @@ const layerList: { id: WorldLayer; label: string; hint: string }[] = [
 const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
 /**
- * The world in 3D, flown through freely, in the spirit of CodeWalker: cells of the map stream in around the camera,
- * the rest of the city stands as points; an Environment panel sets the hour, the sea, the detail and the speed.
+ * The world in 3D, flown through freely, in the spirit of CodeWalker: the whole map at once through the game's own
+ * stand-ins, sharper and sharper around the camera; an Environment panel sets the hour, the weather, the detail and the
+ * speed.
  */
 export function WorldView({
   root,
@@ -57,7 +71,7 @@ export function WorldView({
   points: MapPoints;
   /** Names of the models `points` place. */
   models: string[];
-  start: { x: number; y: number };
+  start: WorldStart;
   onBack: () => void;
   onFind: (model: string) => void;
 }) {
@@ -73,7 +87,7 @@ export function WorldView({
   const [mode, setMode] = useState<WorldMode>('lit');
   const [weathers, setWeathers] = useState<Weather[]>([]);
   /** Its name; empty is a plain clear sky. */
-  const [weather, setWeather] = useState('');
+  const [weather, setWeather] = useState('Sunny');
   const [layers, setLayers] = useState<ReadonlySet<WorldLayer>>(new Set());
   const [busyLayers, setBusyLayers] = useState<ReadonlySet<WorldLayer>>(new Set());
   const [layerError, setLayerError] = useState<string | null>(null);
@@ -85,10 +99,16 @@ export function WorldView({
     places: { x: number; y: number; z: number }[];
     at: number;
   } | null>(null);
-  const [far, setFar] = useState(true);
   const [picked, setPicked] = useState<Picked | null>(null);
   const [places, setPlaces] = useState(() => savedPlaces(root));
   const [saved, setSaved] = useState<Outcome | null>(null);
+
+  /** Whether the world's tree is there; before, what is being read. */
+  const [tree, setTree] = useState<{ state: 'loading' } | { state: 'ready' } | { state: 'failed'; error: string }>({
+    state: 'loading',
+  });
+  /** Counts the views mounted: each gets the settings anew. */
+  const [mounted, setMounted] = useState(0);
 
   useEffect(() => {
     const element = host.current;
@@ -98,29 +118,45 @@ export function WorldView({
       if (disposed) return;
       handle.current = mountWorld(
         element,
-        points,
-        (column, row, size, detailOf) => mapCell(root, column, row, size, detailOf),
+        {
+          models: (keys, farOnes) => worldModels(root, keys, farOnes),
+          textures: (keys) => worldTextures(root, keys),
+          cell: (column, row, size, detailOf) => mapCell(root, column, row, size, detailOf),
+          groundAt: (x, y) => groundNear(points.positions, x, y),
+        },
         setStatus,
         setPicked,
         start,
       );
+      setMounted((count) => count + 1);
+      setTree({ state: 'loading' });
+      worldTree(root).then(
+        (buffer) => {
+          if (disposed) return;
+          handle.current?.setTree(readTree(buffer));
+          setTree({ state: 'ready' });
+        },
+        (error: unknown) => !disposed && setTree({ state: 'failed', error: String(error) }),
+      );
     });
     return () => {
       disposed = true;
+      const view = handle.current?.view();
+      if (view) keepLastView(root, view);
       handle.current?.dispose();
       handle.current = null;
     };
   }, [root, points, start]);
 
-  useEffect(() => handle.current?.setTime(hour), [hour]);
-  useEffect(() => handle.current?.setWater(water), [water]);
-  useEffect(() => handle.current?.setSpeed(speed), [speed]);
-  useEffect(() => handle.current?.setDetail(detail), [detail]);
+  useEffect(() => handle.current?.setTime(hour), [hour, mounted]);
+  useEffect(() => handle.current?.setWater(water), [water, mounted]);
+  useEffect(() => handle.current?.setSpeed(speed), [speed, mounted]);
+  useEffect(() => handle.current?.setDetail(detail), [detail, mounted]);
 
-  useEffect(() => handle.current?.setMode(mode), [mode]);
+  useEffect(() => handle.current?.setMode(mode), [mode, mounted]);
   useEffect(
     () => handle.current?.setWeather(weathers.find((item) => item.name === weather) ?? null),
-    [weather, weathers],
+    [weather, weathers, mounted],
   );
   useEffect(() => {
     let current = true;
@@ -134,7 +170,6 @@ export function WorldView({
       void stop.then((unlisten) => unlisten());
     };
   }, [root]);
-  useEffect(() => handle.current?.setFar(far), [far]);
 
   const counts = useMemo(() => countModels(points.models, models.length), [points, models]);
   const matches = useMemo(() => findModels(models, counts, query, 12), [models, counts, query]);
@@ -213,8 +248,8 @@ export function WorldView({
           onClick={onBack}
           className="inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-foreground hover:bg-muted"
         >
-          <ArrowLeft className="size-3.5" />
-          Map
+          <MapIcon className="size-3.5" />
+          From above
         </button>
         <span className="h-4 w-px bg-border" />
         <MapPin className="size-3.5 text-primary" />
@@ -369,19 +404,6 @@ export function WorldView({
           <Waves className="size-3.5" />
           Sea
         </label>
-        <label
-          className="mt-1 flex items-center gap-2 text-muted-foreground"
-          title="The game's own stand-ins, kilometres out: loaded once what is near is there"
-        >
-          <input
-            type="checkbox"
-            checked={far}
-            onChange={(event) => setFar(event.target.checked)}
-            className="accent-primary"
-          />
-          <Mountain className="size-3.5" />
-          Distant stand-ins
-        </label>
         <div className="mt-3 grid grid-cols-2 gap-2">
           <select
             aria-label="Weather"
@@ -441,15 +463,17 @@ export function WorldView({
           Detail
           <button
             type="button"
-            onClick={() => setDetail(Math.max(detail - 1, 1))}
+            title="Details from less far: faster"
+            onClick={() => setDetail(Math.max(detail - 0.25, 0.5))}
             className="ml-auto size-6 rounded-sm bg-secondary text-foreground"
           >
             −
           </button>
-          <span className="w-16 text-center font-mono text-foreground">{(detail * 2 + 1) * CELL} m</span>
+          <span className="w-16 text-center font-mono text-foreground">×{detail}</span>
           <button
             type="button"
-            onClick={() => setDetail(Math.min(detail + 1, 4))}
+            title="Details from farther: slower"
+            onClick={() => setDetail(Math.min(detail + 0.25, 3))}
             className="size-6 rounded-sm bg-secondary text-foreground"
           >
             +
@@ -473,6 +497,25 @@ export function WorldView({
           speed
         </p>
       </aside>
+      {tree.state !== 'ready' && (
+        <div
+          role="status"
+          className="absolute top-1/2 left-1/2 w-96 -translate-x-1/2 -translate-y-1/2 rounded-md border border-border bg-card p-4 text-xs"
+        >
+          <h2 className="font-title text-sm text-foreground">
+            {tree.state === 'failed' ? 'The world cannot be shown' : 'Building the world'}
+          </h2>
+          {tree.state === 'failed' ? (
+            <p className="mt-1 text-destructive select-text">{tree.error}</p>
+          ) : (
+            <p className="mt-1 text-muted-foreground">
+              {progress ? describeStep(progress) : 'Reading its levels of detail…'}
+              <br />
+              Only the first time: it is kept for this version of the game.
+            </p>
+          )}
+        </div>
+      )}
       {picked && (
         <aside
           aria-label="Entity"
@@ -517,7 +560,9 @@ export function WorldView({
             {status.x.toFixed(1)} {status.y.toFixed(1)} {status.z.toFixed(1)}
           </p>
           <p>
-            {status.loaded} cells{status.fetching ? ` · loading ${status.fetching}…` : ''}
+            {status.models} models · {status.placed} placed · {status.calls} calls
+            {status.waiting > 0 && ` · ${status.waiting} to come`}
+            {status.fetching && ` · ${status.fetching}…`}
           </p>
           {status.error && <p className="max-w-80 truncate text-destructive">{status.error}</p>}
         </div>

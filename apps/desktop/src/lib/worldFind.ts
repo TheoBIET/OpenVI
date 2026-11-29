@@ -23,6 +23,18 @@ export function countModels(models: Uint32Array, size: number): Uint32Array {
   return counts;
 }
 
+/** The ground height near RAGE `(x, y)`: the median height of what stands within 60 m, or 0. */
+export function groundNear(positions: Float32Array, x: number, y: number): number {
+  const heights: number[] = [];
+  for (let start = 0; start + 2 < positions.length; start += 3) {
+    const dx = (positions[start] ?? 0) - x;
+    const dy = (positions[start + 1] ?? 0) - y;
+    if (dx * dx + dy * dy < 3600) heights.push(positions[start + 2] ?? 0);
+  }
+  heights.sort((a, b) => a - b);
+  return heights[Math.floor(heights.length / 2)] ?? 0;
+}
+
 /** Where `model` stands, the nearest to `from` first (`positions`: x, y, z each). */
 export function placementsOf(
   positions: Float32Array,

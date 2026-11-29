@@ -7,6 +7,9 @@
 pub mod animations;
 pub mod area;
 pub mod audio;
+pub mod bake;
+pub mod batches;
+mod blocks;
 pub mod catalog;
 pub mod characters;
 pub mod clothes;
@@ -24,9 +27,11 @@ pub mod names;
 pub mod outfits;
 pub mod shaders;
 pub mod shapes;
+mod shelf;
 pub mod text;
 pub mod weapons;
 pub mod weather;
+pub mod world;
 
 use std::path::Path;
 use std::sync::Arc;

@@ -210,6 +210,8 @@ function loadingManager(glbPath: string, failed: string[]): THREE.LoadingManager
 /** A model loaded: its scene and animations, how many of its textures loaded and the files of those that did not. */
 export type LoadedModel = {
   scene: THREE.Object3D;
+  /** The file each texture comes from. */
+  files: Map<THREE.Texture, string>;
   animations: THREE.AnimationClip[];
   textures: number;
   missing: string[];
@@ -238,8 +240,23 @@ export async function loadGlb(path: string, failed: string[]): Promise<LoadedMod
     const uri: unknown = image ? Reflect.get(image, 'uri') : null;
     missing.push(typeof uri === 'string' ? (decodeURIComponent(uri).split('/').at(-1) ?? uri) : `texture ${index + 1}`);
   });
+  const files = new Map<THREE.Texture, string>();
+  const folder = path.split(/[\\/]/).slice(0, -1);
+  for (const [object, place] of gltf.parser.associations) {
+    if (!(object instanceof THREE.Texture)) continue;
+    const source: unknown = Reflect.get(entryOf(json, 'textures', place.textures) ?? {}, 'source');
+    const uri: unknown = Reflect.get(entryOf(json, 'images', source) ?? {}, 'uri');
+    if (typeof uri !== 'string') continue;
+    const parts = [...folder];
+    for (const part of decodeURIComponent(uri).split('/')) {
+      if (part === '..') parts.pop();
+      else if (part !== '.' && part !== '') parts.push(part);
+    }
+    files.set(object, parts.join('/'));
+  }
   return {
     scene: gltf.scene,
+    files,
     animations: gltf.animations,
     textures: resolved.filter(Boolean).length,
     missing,
@@ -297,6 +314,7 @@ async function loadModel(path: string, failed: string[]): Promise<LoadedModel> {
   const sources = [...loaded.values()];
   return {
     scene: group,
+    files: new Map(),
     animations: [],
     textures: sources.reduce((sum, source) => sum + source.textures, 0),
     missing: sources.flatMap((source) => source.missing),
