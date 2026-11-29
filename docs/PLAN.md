@@ -11,7 +11,8 @@ files, decryption, Bink playback, a command line tool.
 - [x] One route per section (history, selection, filter kept), grouped tabs with hints
 - [x] Shared error panel and explicit empty states
 - [x] One type scale, one primary action per view, one selection style; flat floating panels in the world view
-- [ ] Cancel long scans and exports; cost stated before a long action
+- [x] Stop indexing and batch exports; cost stated before a long action
+- [ ] Stop inside one scan
 - [x] Sortable columns and a visible search in the explorer
 
 ## 2. Viewers (RageForge)
@@ -20,45 +21,49 @@ files, decryption, Bink playback, a command line tool.
 - [x] Bink 2 headers
 - [x] Shaders: effects, techniques, programs and what they declare
 - [ ] Shaders: disassembly
-- [ ] Categories beside archives
+- [x] Categories (Mining, Archives: each type opens as a search)
 - [x] Context menu
 
 ## 3. World and map (CodeWalker)
 
-- [ ] Roads and path nodes
-- [ ] Navigation meshes
-- [ ] Collisions
-- [ ] Lights
-- [ ] Height map and sector grid
-- [ ] Interiors as 3D scenes
-- [ ] The game's LOD hierarchy
-- [ ] Weather and time cycle
-- [ ] Select an entity in the world; saved places; render modes
+- [x] Roads and path nodes
+- [x] Navigation meshes (opened in 3D, not a map layer)
+- [x] Collisions (opened in 3D, not a map layer)
+- [x] Lights
+- [x] Height map and sector grid
+- [x] Interiors as 3D scenes
+- [ ] The game's LOD hierarchy: written, distant cells not yet seen on real data
+- [ ] Weather and time cycle from the game data (haze and fog are presets)
+- [x] Select an entity in the world; saved places; render modes
 
 ## 4. Sections
 
 - [ ] Wardrobe items, weapon finishes
 - [ ] Whole cutscenes
-- [ ] Audio names
-- [ ] Vehicle comparison and batch export
-- [ ] Texture channels and mips
+- [x] Audio names
+- [x] Vehicle comparison
+- [ ] Vehicle batch export
+- [x] Texture channels and mips
 - [x] Names by hash
+
+- [ ] Outfit editor: swap parts, tints, variants, body shape, presets, export
 
 ## 5. Exports
 
-- [ ] DDS and whole texture dictionaries
-- [ ] Batch export of a filtered list
-- [ ] Metadata as JSON
-- [ ] Captures of the 3D view
+- [x] DDS and whole texture dictionaries
+- [x] Batch export of a filtered list
+- [x] Metadata as JSON
+- [x] Captures of the 3D view
 
 ## 6. Data mining
 
-- [ ] Differences between game versions
-- [ ] Search by type, size, hash, pattern; search in contents
+- [x] Differences between game versions
+- [x] Search by type, size, offset, pattern
+- [ ] Search in contents
 - [ ] What uses a texture
-- [ ] Archive statistics
+- [x] Archive statistics
 - [x] Hash calculator
-- [ ] Content nothing references
+- [x] Models nothing places
 
 ## 7. Quality
 
