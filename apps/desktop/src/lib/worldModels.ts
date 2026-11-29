@@ -231,6 +231,10 @@ function materialOf(texture: THREE.Texture, kind: number, bothSides: boolean): T
     side: bothSides || kind !== 0 ? THREE.DoubleSide : THREE.FrontSide,
     transparent: kind === 2,
     depthWrite: kind !== 2,
+    // Two passes would prepare the material anew for each, every frame.
+    forceSinglePass: true,
+    // The edges of leaves, smoothed as those of triangles are.
+    alphaToCoverage: kind === 1,
   });
   material.onBeforeCompile = (shader) => {
     shader.uniforms['layers'] = { value: texture };
@@ -241,13 +245,23 @@ function materialOf(texture: THREE.Texture, kind: number, bothSides: boolean): T
       )
       // Baked as sRGB, lit as light.
       .replace('#include <color_vertex>', '#include <color_vertex>\n  vColor.rgb = pow(vColor.rgb, vec3(2.2));');
-    const cut = ['diffuseColor.rgb *= texel.rgb;', 'if (texel.a < 0.5) discard;', 'diffuseColor *= texel;'];
+    const look = [
+      'diffuseColor.rgb *= texel.rgb;',
+      // Where the leaf ends, over one pixel however far it is.
+      [
+        'float seen = (texel.a - 0.4) / max(fwidth(texel.a), 0.0001) + 0.5;',
+        'if (seen < 0.1) discard;',
+        'diffuseColor.rgb *= texel.rgb;',
+        'diffuseColor.a = min(seen, 1.0);',
+      ].join('\n'),
+      'diffuseColor *= texel;',
+    ];
     shader.fragmentShader = shader.fragmentShader
       .replace(
         'void main() {',
         'uniform mediump sampler2DArray layers;\nvarying vec3 vTile;\nvoid main() {\n  vec4 texel = texture(layers, vTile);',
       )
-      .replace('#include <map_fragment>', kind === 1 ? `${cut[1]}\n${cut[0]}` : (cut[kind] ?? cut[0] ?? ''));
+      .replace('#include <map_fragment>', look[kind] ?? '');
   };
   material.customProgramCacheKey = () => `world:${kind}`;
   return material;

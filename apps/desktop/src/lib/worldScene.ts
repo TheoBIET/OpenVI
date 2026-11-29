@@ -57,6 +57,8 @@ export type WorldHandle = {
   setLights: (buffer: ArrayBuffer | null) => void;
   /** The pieces of a kind, read around the camera by `load` (their GLB); null takes them away. */
   setShapes: (kind: ShapeKind, shapes: Shape[] | null, load: (shape: Shape) => Promise<string | null>) => void;
+  /** Takes the mark off what was picked. */
+  unpick: () => void;
   capturable: Capturable;
   dispose: () => void;
 };
@@ -189,7 +191,7 @@ export function mountWorld(
   scene.add(sky);
   const sun = new THREE.DirectionalLight(0xffffff, 2.5);
   scene.add(sun, sun.target);
-  const ambient = new THREE.HemisphereLight(0xbfd8ff, 0x3a3328, 1.2);
+  const ambient = new THREE.HemisphereLight(0xbfd8ff, 0x8a8172, 1.2);
   scene.add(ambient);
   const fog = new THREE.FogExp2(0xb8c8d8, 0.0003);
   scene.fog = fog;
@@ -392,6 +394,8 @@ export function mountWorld(
           opacity: 0.45,
           depthWrite: false,
           side: THREE.DoubleSide,
+          // Two passes would prepare the material anew for each, every frame.
+          forceSinglePass: true,
           polygonOffset: true,
           polygonOffsetFactor: -4,
           polygonOffsetUnits: -4,
@@ -793,6 +797,9 @@ export function mountWorld(
     setLights: (buffer) => fill(lightPoints, buffer ? readLights(buffer, true) : null, 0),
     setShapes,
     setTree,
+    unpick() {
+      marker.visible = false;
+    },
     view: () => ({
       x: camera.position.x,
       y: -camera.position.z,

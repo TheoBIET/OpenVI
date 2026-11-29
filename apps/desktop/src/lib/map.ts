@@ -60,9 +60,6 @@ export function mapArea(root: string, x: number, y: number, radius: number): Pro
   return invoke<MapArea>('map_area_preview', { root, x, y, radius });
 }
 
-/** Side of the world's cells in the free-flying view, metres. */
-export const CELL = 128;
-
 /** How detailed a cell is: up close, from a few hundred metres, from kilometres. */
 export type Detail = 'high' | 'low' | 'far';
 

@@ -526,7 +526,10 @@ export function WorldView({
             <button
               type="button"
               aria-label="Close"
-              onClick={() => setPicked(null)}
+              onClick={() => {
+                setPicked(null);
+                handle.current?.unpick();
+              }}
               className="grid size-5 place-items-center rounded-sm hover:bg-muted"
             >
               <X className="size-3.5" />

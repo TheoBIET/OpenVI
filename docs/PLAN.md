@@ -32,8 +32,14 @@ files, decryption, Bink playback, a command line tool.
 - [x] Lights
 - [x] Height map and sector grid
 - [x] Interiors as 3D scenes
-- [ ] The game's LOD hierarchy: written, distant cells not yet seen on real data
-- [ ] Weather and time cycle from the game data (haze and fog are presets)
+- [x] The game's LOD hierarchy: the whole map as a tree of stand-ins
+- [x] Prop batches: vegetation and the distant city
+- [x] Drawing in a few calls, textures in the game's own compressed blocks
+- [x] Weather and time cycle from the game data (light, haze, fog)
+- [x] Roads, lights, collision and navigation meshes as layers of the world; finding a model there
+- [ ] Shadows, water, clouds and rain in the world
+- [ ] Grass (the grass batches)
+- [ ] First exports faster: textures straight from the stores, without PNG
 - [x] Select an entity in the world; saved places; render modes
 
 ## 4. Sections

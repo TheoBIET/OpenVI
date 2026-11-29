@@ -163,11 +163,26 @@ the clip, and its sources `anim.rpf`'s state.
   (`export_many`; which GLB a resource became is kept in `glbs.json`, as SixNG reports skipped exports without
   files) and writes an assembly manifest with each placement's matrix (from `Entity::gltf`), centred on the point.
   The 3D view loads each GLB once and clones it per placement.
-- World view (`lib/worldScene.ts`): `area::map_cell` gives a 128 m cell's high-detail placements in world space
-  (manifest kept in `<work>/cells/<scan state>/128/`; the app runs one cell at a time). The view fetches the cells
-  around the camera nearest first, loads each model once (four at a time, textures shrunk to 512 px) and draws each
-  model's placements as instanced meshes; far away, the map's entities are points, hidden inside loaded cells. Sky
-  (`three/addons/objects/Sky`), sun and fog follow the hour.
+- World (`openvi_formats::world`, `batches`, `shelf`, `bake`; `lib/worldScene.ts`, `worldTree.ts`, `worldModels.ts`),
+  drawn as the game draws it:
+  - **Tree.** `world::tree` links every stand-in (SLOD4, 352 models for the whole map, down to LOD) to its children
+    through `sixng_core::lodlinks`, with the distance at which it gives way; kept in `<work>/index/world2.<state>.*`
+    and sent as 64 bytes a node. `select` (pure, tested) draws a node until all its children are there, so the world
+    never has a hole, and asks for what is missing, the coarsest first.
+  - **Cells.** What is drawn up close (entities, vegetation) comes by 128 m cells, the batched stand-ins of the distant
+    city by 512 m and 2 km cells: manifests of keys, matrices and distances, without any export.
+  - **Keys.** A model is its resource's offset and, above 40 bits, its place in a drawable dictionary (`shelf.rs`):
+    126,000 of the models of `levels.rpf` are members.
+  - **Baking.** The view asks for models by key; each is exported to GLB once, then baked (`bake.rs`) into bytes the
+    GPU takes as they are: 28 bytes a vertex, and textures as compressed blocks, taken from the game's stores when they
+    fit or compressed here (`blocks.rs`).
+  - **Drawing.** Models share vertex buffers (`THREE.BatchedMesh`, one multi-draw a page) and texture arrays, created
+    in WebGL directly so that no copy stays in memory. Some 5,000 placements take about 50 calls. Placements out of
+    sight are left out on the CPU six times a second, through a wider view than the camera's.
+  - **Weather.** `weather.rs` reads the 24 weathers of `common.rpf` (13 hours each); where the sun stands and how
+    strengths become light are ours.
+  - **Layers.** `shapes.rs` finds where each piece of collision and navigation mesh lies; they are read around the
+    camera.
 - `model::prune_stale_exports`: once per run, export folders whose archive or texture-store state is gone are
   removed (never when no archive is found).
 

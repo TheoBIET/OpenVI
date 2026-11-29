@@ -82,8 +82,9 @@ State of the work and the next task, for whoever picks it up. Update it when you
 - **Done (0.19.0 to 0.22.0):** audio, cutscenes, map and interiors, the 3D world; see the CHANGELOG.
 - **Done (0.23.0 to 0.28.0):** copying and the context menu, navigation between sections, hex view, Bink, shaders,
   names by hash, exports in batches, map layers, interiors in 3D, mining, search filters, vehicle comparison.
-- **Done (0.29.0):** outfit editor in Characters (`outfits.rs`, `hair.rs` in the adapter; `OutfitEditor.tsx`). Tags
-  0.23.0 to 0.29.0 are local until the maintainer agrees to the push.
+- **Done (0.29.0):** outfit editor in Characters (`outfits.rs`, `hair.rs` in the adapter; `OutfitEditor.tsx`).
+- **Done (0.30.0):** the world in 3D (tree of stand-ins, prop batches, baked models, batched drawing), weathers, layers.
+  Tags 0.23.0 to 0.30.0 are local until the maintainer agrees to the push.
 - **Releasing:** `pnpm bump x.y.z`, CHANGELOG entry, commit, `git tag -a vx.y.z`, push `main`, then push the tag
   alone (`git push origin vx.y.z`) once the maintainer agrees: that builds and publishes the release. Pushing more
   than three tags at once starts no workflow.
@@ -107,12 +108,11 @@ If PowerShell refuses to run `pnpm`: `Set-ExecutionPolicy -Scope CurrentUser Rem
 
 ## Next task: see the rest on real data
 
-0.23.0 to 0.29.0 were built and run on a complete install (1.0.2.1), in development builds. [PLAN.md](PLAN.md) ticks
+0.23.0 to 0.30.0 were built and run on a complete install (1.0.2.1), in development builds. [PLAN.md](PLAN.md) ticks
 what shipped; what it leaves unticked is the list to pick from. Not seen yet:
 
-1. World: the game's own stand-ins kilometres out (written, distant cells never waited for).
-2. A release build of any of it, and installers on macOS and Linux.
-3. Outfits other than those of a few people; hair placed on every body.
+1. A release build of any of it, and installers on macOS and Linux.
+2. Outfits other than those of a few people; hair placed on every body.
 
 Keep everything from the game out of the repository (`.gitignore` blocks the usual extensions; never paste game
 files or extracted assets into issues or docs).
@@ -126,6 +126,8 @@ Measured on the complete install (Windows, development build):
 | Map                        | 1.71 million entities, 2,590 interiors                          |
 | Shaders, Bink videos       | 910 effects, 515 videos                                         |
 | A character's first outfit | 34 s, then kept                                                 |
+| World, first time          | 10 min to link it (kept, 15 MB), then models as they are seen   |
+| World, drawn               | some 110 fps over the city, 5,000 placements in 50 calls        |
 
 Learnt on the way:
 
