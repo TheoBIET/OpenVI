@@ -106,17 +106,21 @@ fn others(database: &Path) -> Result<Vec<OtherIndex>> {
     Ok(found)
 }
 
+/// Whether something places `name`, or the model it is a finer copy of (the game swaps `bench_hi` for `bench` up
+/// close by itself).
+fn is_placed(name: &str, placed: &HashSet<u32>) -> bool {
+    let name = name.to_lowercase();
+    let base = ["_hi", "_mid"].iter().find_map(|suffix| name.strip_suffix(suffix));
+    placed.contains(&names::hash(&name)) || base.is_some_and(|base| placed.contains(&names::hash(base)))
+}
+
 /// Named models of `levels.rpf` that no map file, interior or batch places.
 fn unplaced(root: &Path, index: &Index, placed: &HashSet<u32>) -> Result<Vec<Entry>> {
     Ok(index
         .named(&MODELS)?
         .into_iter()
         .filter(|hit| hit.archive == MAP_ARCHIVE)
-        .filter(|hit| {
-            hit.name
-                .as_deref()
-                .is_some_and(|name| !placed.contains(&names::hash(name)))
-        })
+        .filter(|hit| hit.name.as_deref().is_some_and(|name| !is_placed(name, placed)))
         .map(|hit| entry_of(root, hit))
         .collect())
 }
@@ -195,6 +199,13 @@ mod tests {
         assert_eq!(version_in(manifest).as_deref(), Some("1.0.2.1"));
         assert_eq!(version_in(r#"<Identity Name="x" Version="../evil">"#), None);
         assert_eq!(version_in("<Game/>"), None);
+    }
+
+    #[test]
+    fn a_finer_copy_is_placed_with_its_model() {
+        let placed = HashSet::from([names::hash("bench")]);
+        assert!(is_placed("Bench", &placed) && is_placed("bench_hi", &placed));
+        assert!(!is_placed("bench_02", &placed) && !is_placed("bench_low", &placed));
     }
 
     #[test]

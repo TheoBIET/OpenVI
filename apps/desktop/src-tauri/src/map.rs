@@ -6,6 +6,7 @@ use anyhow::Result;
 use openvi_formats::area::{Area, Cell, CellAt, Detail, InteriorScene, interior_scene, map_area, map_cell};
 use openvi_formats::ground::{self, Grid, Ground};
 use openvi_formats::map::{Interior, MAP_ARCHIVE, MapSummary, map_index};
+use openvi_formats::names;
 use serde::Serialize;
 use tauri::AppHandle;
 use tauri::ipc::Response;
@@ -53,7 +54,20 @@ pub async fn map_info(app: AppHandle, root: PathBuf) -> Result<MapInfo, String> 
         Ok(MapInfo {
             summary: index.summary(),
             models: index.models.clone(),
-            interiors: index.interiors.clone(),
+            interiors: index
+                .interiors
+                .iter()
+                .cloned()
+                .map(|mut interior| {
+                    // No model carries an interior's name: the dictionary may know its hash.
+                    if interior.name == format!("{:08x}", interior.archetype)
+                        && let Some(found) = names::lookup(&root, &work, interior.archetype).into_iter().next()
+                    {
+                        interior.name = found.name;
+                    }
+                    interior
+                })
+                .collect(),
         })
     })
     .await

@@ -31,7 +31,9 @@ export function InteriorsView({
     if (loaded.state !== 'ready') return [];
     const needle = filter.trim().toLowerCase();
     const shown = needle ? loaded.value.filter((interior) => interior.name.includes(needle)) : loaded.value;
-    return [...shown].sort((a, b) => a.name.localeCompare(b.name));
+    // Interiors without a known name go by a hash: after the named ones.
+    const unnamed = (interior: Interior) => Number(/^[0-9a-f]{8}$/.test(interior.name));
+    return [...shown].sort((a, b) => unnamed(a) - unnamed(b) || a.name.localeCompare(b.name));
   }, [loaded, filter]);
 
   if (loaded.state === 'loading') {
