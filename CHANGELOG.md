@@ -2,6 +2,15 @@
 
 Each version is a git tag (`vX.Y.Z`); while OpenVI is 0.x, a feature bumps the minor version and a fix the patch.
 
+## 0.26.0 (2026-11-29)
+
+- Texture dictionaries open in a viewer: every mip that reads, colour or one channel, fit or actual size; a texture is
+  saved as PNG or DDS (with its mips), or all of them at once.
+- Metadata (the game's self-describing files, PSO, binary XML) reads as JSON or XML, in the preview and on its own.
+- Collisions and navigation meshes open in 3D.
+- Export…: every resource listed, or one type of them, at once: as stored, textures as PNG or DDS, models as GLB, text
+  and metadata. It can be stopped.
+
 ## 0.25.0 (2026-11-28)
 
 - Hex view: any file, or any resource once inflated, opens as bytes (Open, or the Hex button of a document or a model):
