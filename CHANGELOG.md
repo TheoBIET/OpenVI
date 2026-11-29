@@ -2,6 +2,18 @@
 
 Each version is a git tag (`vX.Y.Z`); while OpenVI is 0.x, a feature bumps the minor version and a fix the patch.
 
+## 0.29.0 (2026-11-29)
+
+- Characters: an outfit editor. Every piece swaps for any other that fits the same body (with pictures and a search),
+  in the game's variants or any row of its tint palettes; the body has the sliders of the game's own rig.
+- Hair, beards, brows and lashes are grown strand by strand, in any style that fits and any colour of the game, or one's
+  own. No table of the game says which strands are whose: each style shows how sure it is, guesses are shown on demand,
+  and an outfit whose hair is under 50 % sure starts without it.
+- Edits undo and redo, compare with the original, shuffle, are kept as presets, and export for Blender: a rigged GLB
+  with its textures, the hair as GLBs of its own beside it.
+- 3D view: front, three-quarter, side and back of a person; the view stays in place from one look to the next.
+- Not drawn yet: the second and third tints of a piece, and the hiding of skin under clothes.
+
 ## 0.28.0 (2026-11-29)
 
 - Audio: banks and streams get the names the archive's metadata gives them, once the install is indexed.
