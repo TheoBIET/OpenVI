@@ -9,9 +9,10 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 
 import { type Capturable, pictureOf } from './capture';
-import { at, CELL, type Detail } from './map';
-import type { MapPoints } from './mapScene';
+import { at, CELL, type Detail, type Shape, type ShapeKind } from './map';
+import { type MapPoints, readLights, readRoads } from './mapScene';
 import { type LoadedModel, loadGlb } from './scene';
+import { type Weather, weatherAt } from './weather';
 
 export type WorldStatus = {
   /** RAGE world position of the camera, metres. */
@@ -41,7 +42,13 @@ export type WorldHandle = {
   /** Where the camera is and looks. */
   view: () => { x: number; y: number; z: number; yaw: number; pitch: number };
   setMode: (mode: WorldMode) => void;
-  setWeather: (weather: Weather) => void;
+  /** One of the game's weathers; null is a plain clear sky. */
+  setWeather: (weather: Weather | null) => void;
+  /** Roads and paths (28 bytes a segment), lights (16 bytes each); null takes them away. */
+  setRoads: (buffer: ArrayBuffer | null) => void;
+  setLights: (buffer: ArrayBuffer | null) => void;
+  /** The pieces of a kind, read around the camera by `load` (their GLB); null takes them away. */
+  setShapes: (kind: ShapeKind, shapes: Shape[] | null, load: (shape: Shape) => Promise<string | null>) => void;
   /** Loads the stand-ins of what is far, after what is near. */
   setFar: (shown: boolean) => void;
   capturable: Capturable;
@@ -54,8 +61,47 @@ export type Picked = { name: string; x: number; y: number; z: number; distance: 
 /** How the world is drawn: as it is, plain grey, or its triangles. */
 export type WorldMode = 'lit' | 'clay' | 'wireframe';
 
-/** How far one sees: 1 is the usual, 0.1 a thick fog. */
-export type Weather = 'clear' | 'cloudy' | 'fog';
+/** How far from the camera pieces of collision and navigation mesh are read, and dropped, metres. */
+const SHAPES_NEAR = 120;
+const SHAPES_FAR = 260;
+
+/** How far the box of `shape` is from RAGE `(x, y)`, on the ground. */
+function awayFrom(shape: Shape, x: number, y: number): number {
+  const dx = Math.max(shape.min[0] - x, 0, x - shape.max[0]);
+  const dy = Math.max(shape.min[1] - y, 0, y - shape.max[1]);
+  return Math.hypot(dx, dy);
+}
+
+/** A soft round spot, what a light looks like from afar. */
+function softDisc(): THREE.Texture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const context = canvas.getContext('2d');
+  if (context) {
+    const fade = context.createRadialGradient(32, 32, 0, 32, 32, 32);
+    fade.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    fade.addColorStop(0.2, 'rgba(255, 255, 255, 0.7)');
+    fade.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    context.fillStyle = fade;
+    context.fillRect(0, 0, 64, 64);
+  }
+  return new THREE.CanvasTexture(canvas);
+}
+
+/** Smaller than this against its distance (some three pixels), a model is not drawn. */
+const SEEN = 0.01;
+
+/** RAGE points (x, y, z each) as three.js ones. */
+function turned(positions: Float32Array, lift = 0): Float32Array {
+  const out = new Float32Array(positions.length);
+  for (let start = 0; start + 2 < positions.length; start += 3) {
+    out[start] = at(positions, start);
+    out[start + 1] = at(positions, start + 2) + lift;
+    out[start + 2] = -at(positions, start + 1);
+  }
+  return out;
+}
 
 type AssemblyPart = { name: string; glb: string; matrix: number[] };
 
@@ -176,7 +222,8 @@ export function mountWorld(
   scene.add(sun, sun.target);
   const ambient = new THREE.HemisphereLight(0xbfd8ff, 0x3a3328, 1.2);
   scene.add(ambient);
-  scene.fog = new THREE.Fog(0xb8c8d8, 600, 4000);
+  const fog = new THREE.FogExp2(0xb8c8d8, 0.0003);
+  scene.fog = fog;
 
   // The sea: a plane at sea level.
   const water = new THREE.Mesh(
@@ -216,7 +263,15 @@ export function mountWorld(
   const covered: Record<Detail, Extent> = { high: none(), low: none(), far: none() };
   /** The whole extent of the loaded cells, for the points. */
   const coveredByAny = none();
-  cloudMaterial.onBeforeCompile = (shader) => hideInside(shader, coveredByAny, 'position');
+  cloudMaterial.onBeforeCompile = (shader) => {
+    hideInside(shader, coveredByAny, 'position');
+    // Close by, a point stays a point.
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <logdepthbuf_vertex>',
+      `gl_PointSize = min(gl_PointSize, 4.0);
+#include <logdepthbuf_vertex>`,
+    );
+  };
   const cloudPoints = new THREE.Points(cloudGeometry, cloudMaterial);
   scene.add(cloudPoints);
 
@@ -247,23 +302,38 @@ export function mountWorld(
     if (mode === 'clay') scene.overrideMaterial = clay;
     else if (mode === 'wireframe') scene.overrideMaterial = wire;
     const plain = mode === 'lit';
-    sky.visible = plain;
+    plainMode = plain;
     cloudPoints.visible = plain;
     water.visible = plain && waterShown;
-    scene.background = plain ? null : new THREE.Color(0x121212);
+    light();
   }
-  function setWeather(weather: Weather) {
-    const [near, far, turbidity] = { clear: [600, 9000, 4], cloudy: [400, 4000, 12], fog: [20, 600, 18] }[weather];
-    if (scene.fog instanceof THREE.Fog) {
-      scene.fog.near = near ?? 600;
-      scene.fog.far = far ?? 4000;
-    }
-    const uniform = sky.material.uniforms['turbidity'];
-    if (uniform) uniform.value = turbidity;
+  let plainMode = true;
+  let weather: Weather | null = null;
+  function setWeather(next: Weather | null) {
+    weather = next;
+    light();
   }
 
-  function setTime(hour: number) {
-    const angle = ((hour - 6) / 12) * Math.PI;
+  let hour = 10.5;
+  function setTime(next: number) {
+    hour = next;
+    light();
+  }
+
+  /**
+   * Lights the world for the hour and the weather. Where the sun stands is ours; the colours, the haze and the fog are
+   * the game's. How it exposes its pictures is not known: strengths are read as more or less than the usual.
+   */
+  function light() {
+    const key = weather ? weatherAt(weather, hour) : null;
+    const cover = weather?.clouds ?? 0;
+    // The game's own colours turn to dawn at six and to dusk before eight.
+    const [rise, fall] = [6, 20];
+    const daytime = hour >= rise && hour <= fall;
+    const sinceSet = (hour - fall + 24) % 24;
+    const angle = daytime
+      ? ((hour - rise) / (fall - rise)) * Math.PI
+      : Math.PI + (sinceSet / (24 - (fall - rise))) * Math.PI;
     const elevation = Math.sin(angle);
     const direction = new THREE.Vector3(Math.cos(angle) * 0.9, elevation, -0.35).normalize();
     const uniforms = sky.material.uniforms;
@@ -272,20 +342,153 @@ export function mountWorld(
       if (uniform) uniform.value = value;
     };
     set('sunPosition', direction.clone());
-    set('rayleigh', elevation > 0 ? 1.6 : 0.4);
+    set('rayleigh', (elevation > 0 ? 1.6 : 0.4) * (1 - 0.75 * cover));
+    set('turbidity', key ? 2 + Math.min(key.haze, 6) * 2 : 4);
     set('mieCoefficient', 0.005);
     set('mieDirectionalG', 0.8);
     const day = Math.min(Math.max(elevation * 3, 0), 1);
-    sun.intensity = 0.15 + day * 2.6;
+    // Nights are lit enough to see where one flies.
+    sun.intensity = 0.9 + day * 3;
     sun.color.setHSL(0.09 + day * 0.04, 0.6 - day * 0.4, 0.55 + day * 0.35);
-    ambient.intensity = 0.25 + day * 1.1;
-    renderer.toneMappingExposure = 0.35 + day * 0.4;
-    const fog = new THREE.Color().setHSL(0.6, 0.25, 0.12 + day * 0.62);
-    if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(fog);
+    ambient.intensity = 0.9 + day * 0.9;
+    ambient.color.setHex(0xbfd8ff);
+    renderer.toneMappingExposure = 0.5;
+    fog.color.setHSL(0.6, 0.25 * (1 - cover), 0.12 + day * 0.62 * (1 - 0.35 * cover));
+    fog.density = key ? key.fog : 0.00018;
+    if (key) {
+      sun.color.multiply(new THREE.Color(...key.light));
+      sun.intensity *= Math.min(key.lightStrength, 3) * (1 - 0.8 * cover);
+      // Clouds take the light of the sun and give some back from everywhere.
+      ambient.color.multiply(new THREE.Color(...key.ambient));
+      ambient.intensity *= Math.sqrt(Math.min(key.ambientStrength, 3) / 0.3) * (1 + 0.25 * cover);
+      ambient.intensity = Math.min(ambient.intensity, 2.6);
+      fog.color.multiply(new THREE.Color(...key.sky));
+    }
+    // In a thick fog one sees no sky, only the fog; the sky of the night is a plain dark one.
+    const thick = fog.density > 0.002;
+    const night = elevation < -0.1;
+    sky.visible = plainMode && !thick && !night;
+    if (!plainMode) scene.background = new THREE.Color(0x121212);
+    else if (thick) scene.background = fog.color;
+    else scene.background = night ? new THREE.Color(0x0b1424) : null;
+    cloudMaterial.color.setScalar(0.3 + 0.7 * day);
     sunDirection.copy(direction);
+    lightGlow.visible = elevation < 0.25;
   }
   const sunDirection = new THREE.Vector3(0, 1, 0);
-  setTime(10.5);
+
+  // Layers: what the game moves by and lights with.
+  const roadMaterial = new THREE.LineBasicMaterial({ vertexColors: true, fog: false });
+  const roadLines = new THREE.LineSegments(new THREE.BufferGeometry(), roadMaterial);
+  roadLines.frustumCulled = false;
+  roadLines.visible = false;
+  scene.add(roadLines);
+  const glowMaterial = new THREE.PointsMaterial({
+    size: 2.4,
+    map: softDisc(),
+    vertexColors: true,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+  });
+  /** Lights show at dusk and by night. */
+  const lightGlow = new THREE.Group();
+  const lightPoints = new THREE.Points(new THREE.BufferGeometry(), glowMaterial);
+  lightPoints.frustumCulled = false;
+  lightPoints.visible = false;
+  lightGlow.add(lightPoints);
+  scene.add(lightGlow);
+  function fill(
+    object: THREE.LineSegments | THREE.Points,
+    read: { positions: Float32Array; colours: Float32Array } | null,
+    lift: number,
+  ) {
+    object.geometry.dispose();
+    object.geometry = new THREE.BufferGeometry();
+    object.visible = read !== null;
+    if (!read) return;
+    object.geometry.setAttribute('position', new THREE.BufferAttribute(turned(read.positions, lift), 3));
+    object.geometry.setAttribute('color', new THREE.BufferAttribute(read.colours, 3));
+  }
+
+  type ShapeLayer = {
+    shapes: Shape[];
+    load: (shape: Shape) => Promise<string | null>;
+    /** By offset; null: being read, or nothing to show. */
+    shown: Map<number, THREE.Object3D | null>;
+    busy: boolean;
+  };
+  const shapeLayers = new Map<ShapeKind, ShapeLayer>();
+  function dropShape(piece: THREE.Object3D | null) {
+    if (!piece) return;
+    scene.remove(piece);
+    piece.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const geometry: unknown = object.geometry;
+      if (geometry instanceof THREE.BufferGeometry) geometry.dispose();
+      const material: unknown = object.material;
+      if (material instanceof THREE.Material) material.dispose();
+    });
+  }
+  function setShapes(kind: ShapeKind, shapes: Shape[] | null, load: ShapeLayer['load']) {
+    for (const piece of shapeLayers.get(kind)?.shown.values() ?? []) dropShape(piece);
+    if (shapes) shapeLayers.set(kind, { shapes, load, shown: new Map(), busy: false });
+    else shapeLayers.delete(kind);
+  }
+  /** Reads the nearest piece missing of each layer; drops the far ones. */
+  async function streamShapes(layer: ShapeLayer) {
+    const x = camera.position.x;
+    const y = -camera.position.z;
+    for (const shape of layer.shapes) {
+      if (!layer.shown.has(shape.offset) || awayFrom(shape, x, y) < SHAPES_FAR) continue;
+      dropShape(layer.shown.get(shape.offset) ?? null);
+      layer.shown.delete(shape.offset);
+    }
+    if (layer.busy) return;
+    let next: Shape | null = null;
+    let nearest = SHAPES_NEAR;
+    for (const shape of layer.shapes) {
+      const away = awayFrom(shape, x, y);
+      if (away < nearest && !layer.shown.has(shape.offset)) {
+        next = shape;
+        nearest = away;
+      }
+    }
+    if (!next) return;
+    layer.busy = true;
+    layer.shown.set(next.offset, null);
+    try {
+      const glb = await layer.load(next);
+      const loaded = glb ? await loadGlb(glb, []) : null;
+      const live = [...shapeLayers.values()].includes(layer) && layer.shown.has(next.offset);
+      if (!loaded || gone() || !live) return;
+      loaded.scene.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        const own: unknown = object.material;
+        const colour = own instanceof THREE.MeshStandardMaterial ? own.color : new THREE.Color(0xff4fa3);
+        // Over what is drawn, see-through: it lies on the very same ground.
+        object.material = new THREE.MeshBasicMaterial({
+          color: colour,
+          transparent: true,
+          opacity: 0.45,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -4,
+          polygonOffsetUnits: -4,
+        });
+        object.renderOrder = 2;
+      });
+      layer.shown.set(next.offset, loaded.scene);
+      scene.add(loaded.scene);
+    } catch {
+      // A piece that does not read stays out: its neighbours come.
+    } finally {
+      layer.busy = false;
+    }
+  }
+  light();
 
   function resize() {
     const { clientWidth, clientHeight } = host;
@@ -463,6 +666,13 @@ export function mountWorld(
           });
           instanced.instanceMatrix.needsUpdate = true;
           instanced.computeBoundingSphere();
+          // Nothing here moves.
+          instanced.matrixAutoUpdate = false;
+          instanced.matrixWorldAutoUpdate = false;
+          if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+          instanced.userData['size'] =
+            (geometry.boundingSphere?.radius ?? 1) *
+            Math.max(...placements.map((item) => item.getMaxScaleOnAxis()), 0.01);
           group.add(instanced);
         });
       }),
@@ -582,7 +792,31 @@ export function mountWorld(
     );
   }
 
-  const streamer = window.setInterval(() => void stream(), 300);
+  const spot = new THREE.Vector3();
+  /** Puts away what is too small to be seen from here: most of a city is small things. */
+  function cull() {
+    for (const value of cells.values()) {
+      if (value === 'loading') continue;
+      for (const mesh of value.children) {
+        if (!(mesh instanceof THREE.InstancedMesh)) continue;
+        const size: unknown = mesh.userData['size'];
+        const placed: unknown = mesh.userData['placed'];
+        if (typeof size !== 'number' || !Array.isArray(placed)) continue;
+        // Its instances are all over the cell: the nearest one tells.
+        const reach = size / SEEN + size;
+        mesh.visible = placed.some(
+          (item) =>
+            item instanceof THREE.Matrix4 && spot.setFromMatrixPosition(item).distanceTo(camera.position) < reach,
+        );
+      }
+    }
+  }
+
+  const streamer = window.setInterval(() => {
+    cull();
+    void stream();
+    for (const layer of shapeLayers.values()) void streamShapes(layer);
+  }, 300);
 
   let frameId = 0;
   let last = performance.now();
@@ -644,6 +878,9 @@ export function mountWorld(
     },
     setMode,
     setWeather,
+    setRoads: (buffer) => fill(roadLines, buffer ? readRoads(buffer, true) : null, 0.6),
+    setLights: (buffer) => fill(lightPoints, buffer ? readLights(buffer, true) : null, 0),
+    setShapes,
     setFar(shown) {
       farShown = shown;
     },
@@ -675,6 +912,12 @@ export function mountWorld(
       cloudGeometry.dispose();
       cloudMaterial.dispose();
       for (const material of standIns.values()) material.dispose();
+      for (const layer of shapeLayers.values()) for (const piece of layer.shown.values()) dropShape(piece);
+      roadLines.geometry.dispose();
+      roadMaterial.dispose();
+      lightPoints.geometry.dispose();
+      glowMaterial.map?.dispose();
+      glowMaterial.dispose();
       clay.dispose();
       wire.dispose();
       marker.dispose();

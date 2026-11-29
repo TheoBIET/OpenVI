@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
+import type { Weather } from './weather';
+
 export type MapSummary = {
   entities: number;
   models: number;
@@ -111,6 +113,45 @@ export type Grid = { cell: number; cells: [number, number][] };
 
 export function mapGrids(root: string): Promise<Grid[]> {
   return invoke<Grid[]>('map_grids', { root });
+}
+
+export type ShapeKind = 'collision' | 'navigation';
+
+/** A piece of the world's collision or navigation mesh, and the box it covers (RAGE space, metres). */
+export type Shape = { offset: number; min: [number, number, number]; max: [number, number, number] };
+
+const shapeLists = new Map<string, Promise<Shape[]>>();
+
+/** Every piece of `kind` (the first call reads the head of each: a minute or so). */
+export function mapShapes(root: string, kind: ShapeKind): Promise<Shape[]> {
+  return cached(shapeLists, `${kind}:${root}`, async () => {
+    const view = new DataView(await invoke<ArrayBuffer>('map_shapes', { root, kind }));
+    return Array.from({ length: Math.floor(view.byteLength / 32) }, (_, index) => {
+      const start = index * 32;
+      const three = (from: number): [number, number, number] => [
+        view.getFloat32(start + from, true),
+        view.getFloat32(start + from + 4, true),
+        view.getFloat32(start + from + 8, true),
+      ];
+      return { offset: view.getFloat64(start, true), min: three(8), max: three(20) };
+    });
+  });
+}
+
+/** The mesh of a piece, as a GLB in world space; null when it has none. */
+export async function mapShape(root: string, kind: ShapeKind, offset: number): Promise<string | null> {
+  const separator = root.includes('\\') ? '\\' : '/';
+  const archive = kind === 'collision' ? 'levels.rpf' : 'navmeshes.rpf';
+  const path = `${root.replace(/[\\/]$/, '')}${separator}${archive}#${offset.toString(16)}`;
+  const found = await invoke<{ glb: string } | null>('object_preview', { root, path });
+  return found?.glb ?? null;
+}
+
+const weatherLists = new Map<string, Promise<Weather[]>>();
+
+/** The game's weathers, in its order. */
+export function mapWeathers(root: string): Promise<Weather[]> {
+  return cached(weatherLists, root, () => invoke<Weather[]>('map_weathers', { root }));
 }
 
 /** A room or an entity set of an interior. */

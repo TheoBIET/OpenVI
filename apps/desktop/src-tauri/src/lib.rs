@@ -67,6 +67,8 @@ pub fn run() {
             map::map_ground,
             map::map_ground_image,
             map::map_grids,
+            map::map_shapes,
+            map::map_weathers,
             map::interior_preview,
             map::map_area_preview,
             map::map_cell_preview,

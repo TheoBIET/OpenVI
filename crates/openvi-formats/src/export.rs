@@ -118,7 +118,14 @@ pub fn object_glb(path: &Path, archive_id: &str, work_dir: &Path, offset: u64) -
     if entry.kind != Kind::RageObj {
         return Ok(None);
     }
-    let resource = Resource::load(path, &entry)?;
+    let mut resource = Resource::load(path, &entry)?;
+    if bounds::is_bound(&resource) {
+        // The last vertices of a bound may follow its system page, uncompressed.
+        let need = bounds::sys_extent(&resource);
+        if need > resource.sys.len() {
+            resource.extend_sys_tail(path, &entry, need)?;
+        }
+    }
     let extras = serde_json::json!({ "source": entry.id });
     let name = entry.name.clone().unwrap_or_else(|| format!("{offset:#x}"));
     let (kind, glb) = if navmesh::is_navmesh(&resource) {

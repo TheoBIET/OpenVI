@@ -1,11 +1,14 @@
-import { ArrowLeft, Bookmark, Compass, MapPin, Mountain, Search, Sun, Trash2, Waves, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Bookmark, Compass, Layers, MapPin, Mountain, Search, Sun, Trash2, Waves, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Outcome } from '../lib/actions';
-import { CELL, mapCell } from '../lib/map';
+import { type CatalogProgress, describeStep, onCatalogProgress } from '../lib/catalog';
+import { CELL, mapCell, mapLights, mapRoads, mapShape, mapShapes, mapWeathers, type ShapeKind } from '../lib/map';
 import type { MapPoints } from '../lib/mapScene';
 import { forgetPlace, placeText, readPlace, savedPlaces, savePlace } from '../lib/savedPlaces';
-import type { Picked, Weather, WorldHandle, WorldMode, WorldStatus } from '../lib/worldScene';
+import { type Weather, weatherLabel } from '../lib/weather';
+import { countModels, findModels, placementsOf } from '../lib/worldFind';
+import type { Picked, WorldHandle, WorldMode, WorldStatus } from '../lib/worldScene';
 import { CaptureButtons } from './CaptureButtons';
 import { CopyButton, SavedNote } from './copy';
 import { Properties } from './preview';
@@ -15,8 +18,25 @@ const presets: [string, number][] = [
   ['Morning', 9],
   ['Noon', 12.5],
   ['Afternoon', 15.5],
-  ['Sunset', 18.6],
+  ['Sunset', 19.2],
   ['Night', 22.5],
+];
+
+type WorldLayer = 'roads' | 'lights' | ShapeKind;
+
+const layerList: { id: WorldLayer; label: string; hint: string }[] = [
+  { id: 'roads', label: 'Roads and paths', hint: 'Freeways red, main roads amber, streets grey, boat paths blue' },
+  { id: 'lights', label: 'Lights', hint: 'Every light outdoors, in its colour; they show at dusk and by night' },
+  {
+    id: 'collision',
+    label: 'Collision',
+    hint: 'What stops people and cars, a colour a surface; the first time finds where each piece lies (a few minutes)',
+  },
+  {
+    id: 'navigation',
+    label: 'Navigation mesh',
+    hint: 'Where people may walk; the first time finds where each piece lies (a few minutes)',
+  },
 ];
 
 const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -28,12 +48,15 @@ const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 export function WorldView({
   root,
   points,
+  models,
   start,
   onBack,
   onFind,
 }: {
   root: string;
   points: MapPoints;
+  /** Names of the models `points` place. */
+  models: string[];
   start: { x: number; y: number };
   onBack: () => void;
   onFind: (model: string) => void;
@@ -48,7 +71,20 @@ export function WorldView({
   const [target, setTarget] = useState('');
   const [targetError, setTargetError] = useState<string | null>(null);
   const [mode, setMode] = useState<WorldMode>('lit');
-  const [weather, setWeather] = useState<Weather>('clear');
+  const [weathers, setWeathers] = useState<Weather[]>([]);
+  /** Its name; empty is a plain clear sky. */
+  const [weather, setWeather] = useState('');
+  const [layers, setLayers] = useState<ReadonlySet<WorldLayer>>(new Set());
+  const [busyLayers, setBusyLayers] = useState<ReadonlySet<WorldLayer>>(new Set());
+  const [layerError, setLayerError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<CatalogProgress | null>(null);
+  const [query, setQuery] = useState('');
+  /** Where the model being looked for stands, and which of these places one is at. */
+  const [found, setFound] = useState<{
+    name: string;
+    places: { x: number; y: number; z: number }[];
+    at: number;
+  } | null>(null);
   const [far, setFar] = useState(true);
   const [picked, setPicked] = useState<Picked | null>(null);
   const [places, setPlaces] = useState(() => savedPlaces(root));
@@ -82,8 +118,76 @@ export function WorldView({
   useEffect(() => handle.current?.setDetail(detail), [detail]);
 
   useEffect(() => handle.current?.setMode(mode), [mode]);
-  useEffect(() => handle.current?.setWeather(weather), [weather]);
+  useEffect(
+    () => handle.current?.setWeather(weathers.find((item) => item.name === weather) ?? null),
+    [weather, weathers],
+  );
+  useEffect(() => {
+    let current = true;
+    mapWeathers(root).then(
+      (list) => current && setWeathers(list),
+      (error: unknown) => current && setLayerError(String(error)),
+    );
+    const stop = onCatalogProgress((step) => current && setProgress(step));
+    return () => {
+      current = false;
+      void stop.then((unlisten) => unlisten());
+    };
+  }, [root]);
   useEffect(() => handle.current?.setFar(far), [far]);
+
+  const counts = useMemo(() => countModels(points.models, models.length), [points, models]);
+  const matches = useMemo(() => findModels(models, counts, query, 12), [models, counts, query]);
+
+  /** Looks at a placement from a little above and to the south. */
+  function goTo(place: { x: number; y: number; z: number }) {
+    handle.current?.teleport(place.x, place.y - 12, { z: place.z + 5, yaw: 0, pitch: -0.3 });
+  }
+
+  function look(index: number, name: string) {
+    const view = handle.current?.view();
+    if (!view) return;
+    const list = placementsOf(points.positions, points.models, index, view);
+    const first = list[0];
+    if (!first) return;
+    setFound({ name, places: list, at: 0 });
+    setQuery('');
+    goTo(first);
+  }
+
+  function step(by: number) {
+    if (!found) return;
+    const next = (found.at + by + found.places.length) % found.places.length;
+    const place = found.places[next];
+    if (!place) return;
+    setFound({ ...found, at: next });
+    goTo(place);
+  }
+
+  async function toggle(id: WorldLayer, on: boolean) {
+    setLayers((previous) => new Set(on ? [...previous, id] : [...previous].filter((other) => other !== id)));
+    const view = handle.current;
+    if (!view) return;
+    if (!on) {
+      if (id === 'roads') view.setRoads(null);
+      else if (id === 'lights') view.setLights(null);
+      else view.setShapes(id, null, () => Promise.resolve(null));
+      return;
+    }
+    setBusyLayers((previous) => new Set([...previous, id]));
+    setLayerError(null);
+    try {
+      if (id === 'roads') view.setRoads(await mapRoads(root));
+      else if (id === 'lights') view.setLights(await mapLights(root));
+      else view.setShapes(id, await mapShapes(root, id), (shape) => mapShape(root, id, shape.offset));
+    } catch (error) {
+      setLayerError(String(error));
+      setLayers((previous) => new Set([...previous].filter((other) => other !== id)));
+    } finally {
+      setBusyLayers((previous) => new Set([...previous].filter((other) => other !== id)));
+      setProgress(null);
+    }
+  }
 
   function teleport() {
     const place = readPlace(target);
@@ -141,6 +245,67 @@ export function WorldView({
         )}
         <CaptureButtons view={() => handle.current?.capturable ?? null} name="world" onDone={setSaved} />
         <SavedNote outcome={saved} className="max-w-72 text-muted-foreground" />
+        <span className="relative">
+          <Search className="pointer-events-none absolute top-1.5 left-1.5 size-3 text-muted-foreground" />
+          <input
+            aria-label="Find a model in the world"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              const first = matches[0];
+              if (event.key === 'Enter' && first) look(first.index, first.name);
+              if (event.key === 'Escape') setQuery('');
+            }}
+            placeholder="Find a model"
+            spellCheck={false}
+            className="h-6 w-44 rounded-sm border border-border bg-background pr-2 pl-6 font-mono text-foreground"
+          />
+          {matches.length > 0 && (
+            <ul className="absolute top-7 left-0 z-10 w-72 rounded-md border border-border bg-card py-1">
+              {matches.map((item) => (
+                <li key={item.index}>
+                  <button
+                    type="button"
+                    onClick={() => look(item.index, item.name)}
+                    className="flex h-6 w-full items-center gap-2 px-2 text-left hover:bg-secondary"
+                  >
+                    <span className="min-w-0 flex-1 truncate font-mono text-foreground">{item.name}</span>
+                    <span className="font-mono text-muted-foreground tabular-nums">{item.count}×</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </span>
+        {found && (
+          <span className="inline-flex h-6 items-center rounded-sm bg-secondary text-foreground">
+            <button
+              type="button"
+              aria-label="Previous place"
+              onClick={() => step(-1)}
+              className="h-6 px-1.5 hover:bg-muted"
+            >
+              ‹
+            </button>
+            <span className="max-w-44 truncate font-mono" title={found.name}>
+              {found.name}
+            </span>
+            <span className="px-1.5 font-mono text-muted-foreground tabular-nums">
+              {found.at + 1}/{found.places.length}
+            </span>
+            <button type="button" aria-label="Next place" onClick={() => step(1)} className="h-6 px-1.5 hover:bg-muted">
+              ›
+            </button>
+            <button
+              type="button"
+              aria-label="Stop looking for it"
+              onClick={() => setFound(null)}
+              className="grid size-6 place-items-center text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-3" />
+            </button>
+          </span>
+        )}
         {places.map((place) => (
           <span key={place.name} className="inline-flex h-6 items-center rounded-sm bg-secondary">
             <button
@@ -165,7 +330,7 @@ export function WorldView({
       </div>
       <aside
         aria-label="Environment"
-        className="absolute top-3 right-3 w-64 rounded-md border border-border bg-card p-3 text-xs"
+        className="absolute top-3 right-3 max-h-[calc(100%-1.5rem)] w-64 overflow-x-hidden overflow-y-auto rounded-md border border-border bg-card p-3 text-xs"
       >
         <header className="mb-2 flex items-center gap-2">
           <Sun className="size-3.5 text-primary" />
@@ -221,15 +386,16 @@ export function WorldView({
           <select
             aria-label="Weather"
             value={weather}
-            onChange={(event) => {
-              const next = event.target.value;
-              setWeather(next === 'cloudy' || next === 'fog' ? next : 'clear');
-            }}
-            className="h-6 rounded-sm border border-border bg-background px-1 text-foreground"
+            title="The game's weathers: their light, haze and fog at this hour; clouds and rain are not drawn"
+            onChange={(event) => setWeather(event.target.value)}
+            className="h-6 min-w-0 rounded-sm border border-border bg-background px-1 text-foreground"
           >
-            <option value="clear">Clear</option>
-            <option value="cloudy">Hazy</option>
-            <option value="fog">Fog</option>
+            <option value="">Plain sky</option>
+            {weathers.map((item) => (
+              <option key={item.name} value={item.name}>
+                {weatherLabel(item.name)}
+              </option>
+            ))}
           </select>
           <select
             aria-label="Render mode"
@@ -245,6 +411,32 @@ export function WorldView({
             <option value="wireframe">Wireframe</option>
           </select>
         </div>
+        <fieldset className="mt-3 border-t border-border pt-2">
+          <legend className="sr-only">Layers</legend>
+          <p className="mb-1 flex items-center gap-2 text-foreground">
+            <Layers className="size-3.5 text-primary" />
+            Layers
+          </p>
+          {layerList.map(({ id, label, hint }) => (
+            <label key={id} title={hint} className="flex h-6 items-center gap-2 text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={layers.has(id)}
+                disabled={busyLayers.has(id)}
+                onChange={(event) => void toggle(id, event.target.checked)}
+                className="accent-primary"
+              />
+              {label}
+              {busyLayers.has(id) && <span className="ml-auto truncate text-highlight">reading…</span>}
+            </label>
+          ))}
+          {busyLayers.size > 0 && progress && (
+            <p className="truncate text-muted-foreground" title={describeStep(progress)}>
+              {describeStep(progress)}
+            </p>
+          )}
+          {layerError && <p className="text-destructive select-text">{layerError}</p>}
+        </fieldset>
         <div className="mt-3 flex items-center gap-2 text-muted-foreground">
           Detail
           <button

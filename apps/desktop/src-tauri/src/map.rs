@@ -7,6 +7,8 @@ use openvi_formats::area::{Area, Cell, CellAt, Detail, InteriorScene, interior_s
 use openvi_formats::ground::{self, Grid, Ground};
 use openvi_formats::map::{Interior, MAP_ARCHIVE, MapSummary, map_index};
 use openvi_formats::names;
+use openvi_formats::shapes::{self, ShapeKind};
+use openvi_formats::weather::{self, WEATHER_ARCHIVE, Weather};
 use serde::Serialize;
 use tauri::AppHandle;
 use tauri::ipc::Response;
@@ -133,6 +135,45 @@ pub async fn map_grids(app: AppHandle, root: PathBuf) -> Result<Vec<Grid>, Strin
     job::run(app, root, |job| ground::grids(&job.root, &job.work)).await
 }
 
+/// Where each piece of the world's collision or navigation mesh lies, as bytes, 32 each: the offset of its resource
+/// (f64), then the box it covers (f32: min x, y, z, max x, y, z; RAGE space, metres). The first call reads the head of
+/// each (counted as `catalog-progress`).
+#[tauri::command]
+pub async fn map_shapes(app: AppHandle, root: PathBuf, kind: ShapeKind) -> Result<Response, String> {
+    job::run(app, root, move |job| {
+        job.scan(&[kind.archive()])?;
+        let counting = job.reporter.clone();
+        let found = shapes::shapes(&job.root, &job.work, kind, move |done, total| {
+            counting.count("Finding where each piece lies", done, total);
+        })?;
+        Ok(shape_bytes(&found))
+    })
+    .await
+    .map(Response::new)
+}
+
+fn shape_bytes(found: &[shapes::Shape]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(found.len() * 32);
+    for shape in found {
+        // An offset fits the 53 bits of a double: no archive is that large.
+        bytes.extend_from_slice(&(shape.offset as f64).to_le_bytes());
+        for value in shape.bounds {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes
+}
+
+/// The game's weathers, through the day.
+#[tauri::command]
+pub async fn map_weathers(app: AppHandle, root: PathBuf) -> Result<Vec<Weather>, String> {
+    job::run(app, root, |job| {
+        job.scan(&[WEATHER_ARCHIVE])?;
+        weather::weathers(&job.root, &job.work)
+    })
+    .await
+}
+
 /// An interior in 3D, with the entity sets asked for: its models exported (the first time; counted as
 /// `catalog-progress`) and placed in its own space.
 #[tauri::command]
@@ -216,7 +257,7 @@ pub async fn map_cell_preview(
                 size: size.clamp(32.0, 4096.0),
                 detail,
             },
-            400,
+            900,
             move |done, total| {
                 counting.count(format!("Exporting the models of cell {column}, {row}"), done, total);
             },

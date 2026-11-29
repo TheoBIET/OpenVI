@@ -43,7 +43,11 @@ export function roadColour(kind: number): [number, number, number] {
   return [0.7, 0.7, 0.7];
 }
 
-export function readRoads(buffer: ArrayBuffer): { positions: Float32Array; colours: Float32Array; count: number } {
+/** `heights`: with their heights (the map from above is flat). */
+export function readRoads(
+  buffer: ArrayBuffer,
+  heights = false,
+): { positions: Float32Array; colours: Float32Array; count: number } {
   const count = Math.floor(buffer.byteLength / 28);
   const view = new DataView(buffer);
   const positions = new Float32Array(count * 6);
@@ -54,13 +58,18 @@ export function readRoads(buffer: ArrayBuffer): { positions: Float32Array; colou
     for (let end = 0; end < 2; end++) {
       positions[index * 6 + end * 3] = view.getFloat32(start + end * 12, true);
       positions[index * 6 + end * 3 + 1] = view.getFloat32(start + end * 12 + 4, true);
+      if (heights) positions[index * 6 + end * 3 + 2] = view.getFloat32(start + end * 12 + 8, true);
       colours.set(colour, index * 6 + end * 3);
     }
   }
   return { positions, colours, count };
 }
 
-export function readLights(buffer: ArrayBuffer): { positions: Float32Array; colours: Float32Array; count: number } {
+/** `heights`: with their heights (the map from above is flat). */
+export function readLights(
+  buffer: ArrayBuffer,
+  heights = false,
+): { positions: Float32Array; colours: Float32Array; count: number } {
   const count = Math.floor(buffer.byteLength / 16);
   const view = new DataView(buffer);
   const positions = new Float32Array(count * 3);
@@ -69,6 +78,7 @@ export function readLights(buffer: ArrayBuffer): { positions: Float32Array; colo
     const start = index * 16;
     positions[index * 3] = view.getFloat32(start, true);
     positions[index * 3 + 1] = view.getFloat32(start + 4, true);
+    if (heights) positions[index * 3 + 2] = view.getFloat32(start + 8, true);
     const colour = view.getUint32(start + 12, true);
     colours.set([((colour >> 16) & 0xff) / 255, ((colour >> 8) & 0xff) / 255, (colour & 0xff) / 255], index * 3);
   }

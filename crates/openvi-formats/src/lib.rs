@@ -23,8 +23,10 @@ pub mod movies;
 pub mod names;
 pub mod outfits;
 pub mod shaders;
+pub mod shapes;
 pub mod text;
 pub mod weapons;
+pub mod weather;
 
 use std::path::Path;
 use std::sync::Arc;

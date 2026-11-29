@@ -215,14 +215,14 @@ fn model_offset(entity: &sixng_core::meta7a::Entity) -> Option<u64> {
 }
 
 /// The entities of the map files whose extent meets `bounds` (`[min x, min y, max x, max y]`, RAGE world
-/// space) that `keep` accepts (given a position, it returns their sort key), sorted by that key; and how many had no
+/// space) that `keep` accepts (it returns their sort key), sorted by that key; and how many had no
 /// model.
 fn gather(
     game_root: &Path,
     work_dir: &Path,
     bounds: [f32; 4],
     detail: Detail,
-    keep: impl Fn([f32; 3]) -> Option<f32>,
+    keep: impl Fn(&sixng_core::meta7a::Entity) -> Option<f32>,
 ) -> Result<(Vec<Kept>, usize)> {
     let index = map_index(game_root, work_dir, |_, _, _| {}, |_, _| {})?;
     let workspace = Workspace::new(game_root, work_dir);
@@ -250,7 +250,7 @@ fn gather(
             if unplaced || !detail.shows(&entity) {
                 continue;
             }
-            let Some(key) = keep(entity.position) else {
+            let Some(key) = keep(&entity) else {
                 continue;
             };
             match model_offset(&entity) {
@@ -266,6 +266,15 @@ fn gather(
     }
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
     Ok((found, missing))
+}
+
+/// How far an entity is drawn from, metres; the usual when it leaves that to its archetype.
+fn drawn_from(lod: &serde_json::Value) -> f32 {
+    lod["lod_dist"]
+        .as_f64()
+        .map(|distance| distance as f32)
+        .filter(|distance| distance.is_finite() && *distance > 0.0)
+        .unwrap_or(100.0)
 }
 
 /// The distinct models of `found`, first ones first, at most `max_models`.
@@ -291,7 +300,7 @@ pub struct Cell {
 }
 
 /// Cell `(column, row)` of `size` metres (`[column × size, (column + 1) × size)` in x, the same with rows in y): its
-/// high-detail entities, at most `max_models` models (in the map files' order), exported once and kept as a manifest
+/// high-detail entities, at most `max_models` models (those drawn from the farthest first), exported once and kept as a manifest
 /// in `<work>/cells/<levels.rpf state>/<size>/`, which later requests read at once.
 pub fn map_cell(
     game_root: &Path,
@@ -311,7 +320,7 @@ pub fn map_cell(
     let folder = work_dir
         .join("cells")
         .join(format!("{}_{}", scan.size, scan.mtime))
-        .join(format!("{}{size:.0}", detail.folder()));
+        .join(format!("{}{size:.0}_by_distance", detail.folder()));
     let manifest = folder.join(format!("{column}_{row}.weapon.json"));
     let cached = std::fs::read(&manifest)
         .ok()
@@ -324,8 +333,10 @@ pub fn map_cell(
         });
     }
     let (x0, y0) = (column as f32 * size, row as f32 * size);
-    let (found, _) = gather(game_root, work_dir, [x0, y0, x0 + size, y0 + size], detail, |at| {
-        (x0 <= at[0] && at[0] < x0 + size && y0 <= at[1] && at[1] < y0 + size).then_some(0.0)
+    // What is drawn from the farthest comes first: the ground and the walls before what lies on a table.
+    let (found, _) = gather(game_root, work_dir, [x0, y0, x0 + size, y0 + size], detail, |entity| {
+        let [x, y, _] = entity.position;
+        (x0 <= x && x < x0 + size && y0 <= y && y < y0 + size).then(|| -drawn_from(&entity.lod))
     })?;
     let kept = first_models(&found, max_models);
     let kept_set: HashSet<u64> = kept.iter().copied().collect();
@@ -369,8 +380,8 @@ pub fn map_area(
     progress: impl Fn(u64, u64) + Send + Sync + 'static,
 ) -> Result<Area> {
     let bounds = [x - radius, y - radius, x + radius, y + radius];
-    let (found, mut missing) = gather(game_root, work_dir, bounds, Detail::High, |at| {
-        let distance = (at[0] - x).hypot(at[1] - y);
+    let (found, mut missing) = gather(game_root, work_dir, bounds, Detail::High, |entity| {
+        let distance = (entity.position[0] - x).hypot(entity.position[1] - y);
         (distance <= radius).then_some(distance)
     })?;
     let kept = first_models(&found, max_models);

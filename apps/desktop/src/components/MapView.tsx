@@ -205,7 +205,16 @@ export function MapView({
 
   const { info, points } = loaded.value;
   if (world) {
-    return <WorldView root={root} points={points} start={world} onBack={() => setWorld(null)} onFind={onFind} />;
+    return (
+      <WorldView
+        root={root}
+        points={points}
+        models={info.models}
+        start={world}
+        onBack={() => setWorld(null)}
+        onFind={onFind}
+      />
+    );
   }
   if (area) {
     const back = (
