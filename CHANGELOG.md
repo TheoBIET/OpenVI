@@ -2,6 +2,16 @@
 
 Each version is a git tag (`vX.Y.Z`); while OpenVI is 0.x, a feature bumps the minor version and a fix the patch.
 
+## 0.31.0 (2026-12-04)
+
+- World: the sea has waves and mirrors the sky, the sun glints on it; clouds follow the weather's cover.
+- The sun casts shadows near the camera (to be turned off in the Environment panel).
+- Walk on foot: the game's collision holds one to the ground and stops at walls; Shift runs.
+- While moving and slow, the resolution drops, and comes back when still.
+- Map files, their batches and the links between levels of detail are read by OpenVI's own engine: the same results as
+  before on a real install, and the world is linked in about 25 s instead of about ten minutes.
+- Not yet: shadows farther out, water away from sea level, grass, rain.
+
 ## 0.30.0 (2026-11-29)
 
 - The map opens on the world in 3D: the whole map at once through the game's own levels of detail, sharper and sharper
