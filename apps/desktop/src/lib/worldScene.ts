@@ -11,7 +11,10 @@ import { Sky } from 'three/addons/objects/Sky.js';
 import { type Capturable, pictureOf } from './capture';
 import { at, type Detail, type Shape, type ShapeKind } from './map';
 import { readLights, readRoads } from './mapScene';
+import { nextShare } from './resolution';
 import { loadGlb } from './scene';
+import { Sea } from './sea';
+import { type Cast, walk, type Walker } from './walk';
 import { type Weather, weatherAt } from './weather';
 import { type Instance, type Model, type ModelSource, WorldModels } from './worldModels';
 import { select, type Tree } from './worldTree';
@@ -41,6 +44,10 @@ export type WorldHandle = {
   setWater: (shown: boolean) => void;
   /** The sun's shadows. */
   setShadows: (shown: boolean) => void;
+  /** Walks on the ground, stopped by walls: the collision pieces near are read by `load`. Null flies again. */
+  setWalking: (shapes: Shape[] | null, load: (shape: Shape) => Promise<string | null>) => void;
+  /** Flies a fixed route and measures the frame times of each view (a few seconds each). */
+  bench: () => Promise<{ view: string; fps: number; slow: number }[]>;
   /** Flying speed, metres a second. */
   setSpeed: (speed: number) => void;
   /** How far details are seen: 1 is the game's own distances. */
@@ -202,8 +209,6 @@ export function mountWorld(
   // The sun's shadow over what is near the camera.
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  // Looked at from the DevTools while developing.
-  if (import.meta.env.DEV) Reflect.set(window, '__world', { renderer, scene, sun });
   sun.castShadow = true;
   sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
   const reach = sun.shadow.camera;
@@ -221,21 +226,11 @@ export function mountWorld(
   const fog = new THREE.FogExp2(0xb8c8d8, 0.0003);
   scene.fog = fog;
 
-  // The sea: a plane at sea level.
-  const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(60000, 60000),
-    new THREE.MeshStandardMaterial({
-      color: 0x1d5470,
-      roughness: 0.25,
-      metalness: 0.1,
-      transparent: true,
-      opacity: 0.88,
-    }),
-  );
-  water.rotation.x = -Math.PI / 2;
-  // Just under sea level: low ground near the shore stays dry.
-  water.position.y = -0.6;
-  scene.add(water);
+  // The sea, which mirrors the sky.
+  const sea = new Sea();
+  scene.add(sea.mesh);
+  sky.layers.enable(1);
+  let skyDrawnAt = -Infinity;
 
   const models = new WorldModels(renderer, source);
   scene.add(models.group);
@@ -250,7 +245,7 @@ export function mountWorld(
     else if (mode === 'wireframe') scene.overrideMaterial = wire;
     const plain = mode === 'lit';
     plainMode = plain;
-    water.visible = plain && waterShown;
+    sea.mesh.visible = plain && waterShown;
     light();
   }
   let plainMode = true;
@@ -292,6 +287,8 @@ export function mountWorld(
     set('turbidity', key ? 2 + Math.min(key.haze, 6) * 2 : 4);
     set('mieCoefficient', 0.005);
     set('mieDirectionalG', 0.8);
+    set('cloudCoverage', weather ? Math.min(Math.max(cover, 0), 0.95) : 0.25);
+    set('cloudDensity', 0.35 + cover * 0.4);
     const day = Math.min(Math.max(elevation * 3, 0), 1);
     // Nights are lit enough to see where one flies.
     sun.intensity = 0.9 + day * 3;
@@ -310,6 +307,8 @@ export function mountWorld(
       ambient.intensity = Math.min(ambient.intensity, 2.6);
       fog.color.multiply(new THREE.Color(...key.sky));
     }
+    sea.light(direction, sun.color, day);
+    skyDrawnAt = -Infinity;
     // Only the sun or the moon high enough casts one.
     sun.shadow.intensity = Math.min(Math.max(elevation * 6, 0), 1) * (1 - 0.7 * cover);
     // In a thick fog one sees no sky, only the fog; the sky of the night is a plain dark one.
@@ -365,6 +364,8 @@ export function mountWorld(
     /** By offset; null: being read, or nothing to show. */
     shown: Map<number, THREE.Object3D | null>;
     busy: boolean;
+    /** Cast against, never drawn. */
+    hidden?: boolean;
   };
   const shapeLayers = new Map<ShapeKind, ShapeLayer>();
   function dropShape(piece: THREE.Object3D | null) {
@@ -408,8 +409,16 @@ export function mountWorld(
     try {
       const glb = await layer.load(next);
       const loaded = glb ? await loadGlb(glb, []) : null;
-      const live = [...shapeLayers.values()].includes(layer) && layer.shown.has(next.offset);
+      const live = (layer === ground || [...shapeLayers.values()].includes(layer)) && layer.shown.has(next.offset);
       if (!loaded || gone() || !live) return;
+      if (layer.hidden) {
+        loaded.scene.updateMatrixWorld(true);
+        loaded.scene.traverse((object) => {
+          if (object instanceof THREE.Mesh) object.material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+        });
+        layer.shown.set(next.offset, loaded.scene);
+        return;
+      }
       loaded.scene.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return;
         const own: unknown = object.material;
@@ -439,9 +448,23 @@ export function mountWorld(
   }
   light();
 
+  /** The collision near, to walk on: not drawn. */
+  let ground: ShapeLayer | null = null;
+  let walker: Walker | null = null;
+  const caster = new THREE.Raycaster();
+  const castGround: Cast = (from, direction, far) => {
+    if (!ground) return null;
+    caster.set(new THREE.Vector3(...from), new THREE.Vector3(...direction));
+    caster.far = far;
+    const pieces = [...ground.shown.values()].filter((piece) => piece !== null);
+    return caster.intersectObjects(pieces, true)[0]?.distance ?? null;
+  };
+
+  let share = 1;
   function resize() {
     const { clientWidth, clientHeight } = host;
     if (clientWidth === 0 || clientHeight === 0) return;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5) * share);
     renderer.setSize(clientWidth, clientHeight);
     camera.aspect = clientWidth / clientHeight;
     camera.updateProjectionMatrix();
@@ -757,6 +780,7 @@ export function mountWorld(
     models.pump();
     void askCell();
     for (const layer of shapeLayers.values()) void streamShapes(layer);
+    if (ground) void streamShapes(ground);
   }, 160);
 
   let frameId = 0;
@@ -765,6 +789,7 @@ export function mountWorld(
   let fps = 0;
   let fpsAt = last;
   let statusAt = 0;
+  let moving = false;
   const forward = new THREE.Vector3();
   const right = new THREE.Vector3();
   const shadowAt = new THREE.Vector3();
@@ -777,12 +802,24 @@ export function mountWorld(
     camera.getWorldDirection(forward);
     right.crossVectors(forward, camera.up).normalize();
     const move = (keys: string[]) => keys.some((key) => pressed.has(key));
-    if (move(['KeyW', 'KeyZ', 'ArrowUp'])) camera.position.addScaledVector(forward, step);
-    if (move(['KeyS', 'ArrowDown'])) camera.position.addScaledVector(forward, -step);
-    if (move(['KeyD', 'ArrowRight'])) camera.position.addScaledVector(right, step);
-    if (move(['KeyA', 'KeyQ', 'ArrowLeft'])) camera.position.addScaledVector(right, -step);
-    if (move(['Space', 'KeyE'])) camera.position.y += step;
-    if (move(['KeyC', 'ControlLeft'])) camera.position.y -= step;
+    const along = Number(move(['KeyW', 'KeyZ', 'ArrowUp'])) - Number(move(['KeyS', 'ArrowDown']));
+    const aside = Number(move(['KeyD', 'ArrowRight'])) - Number(move(['KeyA', 'KeyQ', 'ArrowLeft']));
+    if (walker) {
+      // A brisk walk, a run with Shift; on the flat, whatever the camera looks at.
+      const pace = (pressed.has('ShiftLeft') || pressed.has('ShiftRight') ? 7 : 2.5) * delta;
+      const flat = new THREE.Vector2(forward.x, forward.z).normalize();
+      const side = new THREE.Vector2(right.x, right.z).normalize();
+      const going = flat.multiplyScalar(along).addScaledVector(side, aside);
+      if (going.lengthSq() > 0) going.normalize().multiplyScalar(pace);
+      walker = walk(walker, going.x, going.y, delta, castGround);
+      camera.position.set(walker.x, walker.y, walker.z);
+    } else {
+      camera.position.addScaledVector(forward, step * along);
+      camera.position.addScaledVector(right, step * aside);
+      if (move(['Space', 'KeyE'])) camera.position.y += step;
+      if (move(['KeyC', 'ControlLeft'])) camera.position.y -= step;
+    }
+    moving ||= along !== 0 || aside !== 0 || dragging !== null;
     // Moved by whole texels of its map, or the edges of shadows would crawl as one flies.
     const texel = (SHADOW_REACH * 2) / SHADOW_MAP;
     shadowAt.copy(camera.position).applyQuaternion(towardsSun.setFromUnitVectors(sunDirection, UP).invert());
@@ -792,12 +829,26 @@ export function mountWorld(
     sun.position.copy(shadowAt).addScaledVector(sunDirection, SHADOW_DEPTH / 2);
     sun.target.updateMatrixWorld();
     sky.position.copy(camera.position);
+    const clouds = sky.material.uniforms['time'];
+    if (clouds) clouds.value = now / 1000;
+    sea.follow(camera, now / 1000);
+    // The clouds drift: the mirrored sky is drawn again now and then.
+    if (now - skyDrawnAt > 4000) {
+      skyDrawnAt = now;
+      sea.mirrorSky(renderer, scene, camera.position);
+    }
     renderer.render(scene, camera);
     frames++;
     if (now - fpsAt > 1000) {
       fps = Math.round((frames * 1000) / (now - fpsAt));
       frames = 0;
       fpsAt = now;
+      const next = nextShare(share, fps, moving);
+      moving = false;
+      if (next !== share) {
+        share = next;
+        resize();
+      }
     }
     if (now - statusAt > 250) {
       statusAt = now;
@@ -820,17 +871,60 @@ export function mountWorld(
   }
   frameId = requestAnimationFrame(render);
 
-  return {
+  const handle: WorldHandle = {
     setTime,
     setWater(shown) {
       waterShown = shown;
-      water.visible = shown && scene.overrideMaterial === null;
+      sea.mesh.visible = shown && scene.overrideMaterial === null;
     },
     setMode,
     setWeather,
     setShadows(shown) {
       renderer.shadowMap.enabled = shown;
       sun.castShadow = shown;
+    },
+    setWalking(shapes, load) {
+      for (const piece of ground?.shown.values() ?? []) dropShape(piece);
+      ground = shapes ? { shapes, load, shown: new Map(), busy: false, hidden: true } : null;
+      walker = shapes ? { x: camera.position.x, y: camera.position.y, z: camera.position.z, vy: 0 } : null;
+      camera.fov = shapes ? 65 : 70;
+      camera.updateProjectionMatrix();
+    },
+    async bench() {
+      const views: [string, number, number, number, number, number][] = [
+        ['street', 1890, 1600, 8, 0.3, 0.02],
+        ['roofs', 1960, 1500, 140, 0.5, -0.2],
+        ['beach', 2330, 1480, 46, 1.25, -0.12],
+        ['high', 2000, 1000, 600, 0.5, -0.5],
+      ];
+      const out: { view: string; fps: number; slow: number }[] = [];
+      for (const [view, x, y, z, yaw, pitch] of views) {
+        teleport(x, y, { z, yaw, pitch });
+        // What the view needs, at most half a minute.
+        for (let wait = 0; wait < 60 && (models.counts.waiting > 0 || fetching); wait++) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+        const times: number[] = [];
+        let before = performance.now();
+        await new Promise<void>((resolve) => {
+          const sample = (at: number) => {
+            times.push(at - before);
+            before = at;
+            camera.rotation.y += 0.004;
+            if (times.length < 240) requestAnimationFrame(sample);
+            else resolve();
+          };
+          requestAnimationFrame(sample);
+        });
+        const sorted = [...times].sort((a, b) => a - b);
+        const mean = times.reduce((sum, time) => sum + time, 0) / times.length;
+        out.push({
+          view,
+          fps: Math.round(1000 / mean),
+          slow: Math.round(sorted[Math.floor(sorted.length * 0.95)] ?? 0),
+        });
+      }
+      return out;
     },
     setRoads: (buffer) => fill(roadLines, buffer ? readRoads(buffer, true) : null, 0.6),
     setLights: (buffer) => fill(lightPoints, buffer ? readLights(buffer, true) : null, 0),
@@ -865,6 +959,8 @@ export function mountWorld(
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       models.dispose();
+      sea.dispose();
+      for (const piece of ground?.shown.values() ?? []) dropShape(piece);
       for (const layer of shapeLayers.values()) for (const piece of layer.shown.values()) dropShape(piece);
       roadLines.geometry.dispose();
       roadMaterial.dispose();
@@ -878,4 +974,6 @@ export function mountWorld(
       renderer.domElement.remove();
     },
   };
+  if (import.meta.env.DEV) Reflect.set(window, '__world', { renderer, scene, sun, handle });
+  return handle;
 }

@@ -206,6 +206,13 @@ the clip, and its sources `anim.rpf`'s state.
     strengths become light are ours.
   - **Layers.** `shapes.rs` finds where each piece of collision and navigation mesh lies; they are read around the
     camera.
+  - **Sky and sea.** three.js `Sky` (scattering) with its clouds set by the weather's cover; `sea.ts` draws the sea as a
+    plane that follows the camera, waves in its shader, mirroring the sky drawn into a cube map every few seconds. Sun
+    shadows come from one map that follows the camera in whole texels.
+  - **On foot.** `walk.ts` (pure, tested) holds the eye above the ground and stops at walls; the collision pieces near
+    are read, not drawn, and cast against.
+  - **Speed.** While one moves and frames are slow the resolution drops (`resolution.ts`, tested); `handle.bench()`
+    flies four fixed views and returns their frame times (in a development build, from the DevTools).
 - `model::prune_stale_exports`: once per run, export folders whose archive or texture-store state is gone are
   removed (never when no archive is found).
 

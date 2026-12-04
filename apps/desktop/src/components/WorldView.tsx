@@ -1,4 +1,17 @@
-import { Bookmark, Compass, SunDim, Layers, Map as MapIcon, MapPin, Search, Sun, Trash2, Waves, X } from 'lucide-react';
+import {
+  Bookmark,
+  Compass,
+  Footprints,
+  SunDim,
+  Layers,
+  Map as MapIcon,
+  MapPin,
+  Search,
+  Sun,
+  Trash2,
+  Waves,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Outcome } from '../lib/actions';
@@ -81,6 +94,7 @@ export function WorldView({
   const [hour, setHour] = useState(10.5);
   const [water, setWater] = useState(true);
   const [shadows, setShadows] = useState(true);
+  const [walking, setWalking] = useState(false);
   const [speed, setSpeed] = useState(25);
   const [detail, setDetail] = useState(1);
   const [target, setTarget] = useState('');
@@ -222,6 +236,26 @@ export function WorldView({
       setLayers((previous) => new Set([...previous].filter((other) => other !== id)));
     } finally {
       setBusyLayers((previous) => new Set([...previous].filter((other) => other !== id)));
+      setProgress(null);
+    }
+  }
+
+  /** On the ground, held by the collision: the first time finds where each piece lies (a few minutes). */
+  async function toggleWalking(on: boolean) {
+    setWalking(on);
+    const view = handle.current;
+    if (!view) return;
+    if (!on) {
+      view.setWalking(null, () => Promise.resolve(null));
+      return;
+    }
+    setLayerError(null);
+    try {
+      view.setWalking(await mapShapes(root, 'collision'), (shape) => mapShape(root, 'collision', shape.offset));
+    } catch (error) {
+      setLayerError(String(error));
+      setWalking(false);
+    } finally {
       setProgress(null);
     }
   }
@@ -415,6 +449,19 @@ export function WorldView({
           />
           <SunDim className="size-3.5" />
           Shadows
+        </label>
+        <label
+          className="mt-1 flex items-center gap-2 text-muted-foreground"
+          title="Walks on the ground, stopped by walls (the game's collision); Shift runs"
+        >
+          <input
+            type="checkbox"
+            checked={walking}
+            onChange={(event) => void toggleWalking(event.target.checked)}
+            className="accent-primary"
+          />
+          <Footprints className="size-3.5" />
+          On foot
         </label>
         <div className="mt-3 grid grid-cols-2 gap-2">
           <select

@@ -87,14 +87,15 @@ Each module is adopted once it reads a real install the same as SixNG; then SixN
 ## 8. World, next (ideas from Leonida Unfolded's renderer, not its archive access)
 
 - [x] Sun shadows near the camera (one map that follows it)
-- [ ] Shadows in cascades, farther; contact shadows
-- [ ] The sea: waves, reflections; inland water
-- [ ] Sky by scattering, clouds
-- [ ] Impostors for distant vegetation, simplified skyline
-- [ ] Dynamic resolution while moving
-- [ ] On foot, with collision
+- [ ] Shadows in cascades, farther; contact shadows (one map near the camera for now)
+- [x] The sea: waves, reflections of the sky, glint of the sun
+- [ ] Inland water away from sea level, foam on shores
+- [x] Sky by scattering, clouds as the weather says
+- [ ] Impostors for distant vegetation (the world's tree already stands for the skyline)
+- [x] Dynamic resolution while moving
+- [x] On foot, held by the collision
 - [ ] The game's own visual settings (fade lengths, distances)
-- [ ] A frame-rate bench on a fixed route
+- [x] A frame-rate bench on a fixed route
 - [ ] A sample island without game files, for the website
 
 ## 9. Quality
