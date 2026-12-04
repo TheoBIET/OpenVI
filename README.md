@@ -12,7 +12,7 @@
 
 </div>
 
-<p align="center"><img src="docs/media/world.webp" width="860" alt="The city from above in OpenVI's 3D world: towers, canals, islands, mountains on the horizon" /></p>
+<p align="center"><img src="docs/media/live-world.webp" width="860" alt="Flying over the city in OpenVI's 3D world: towers, canals, islands, mountains on the horizon" /></p>
 
 > [!WARNING]
 > OpenVI is in early development. Installers are on the [releases page](https://github.com/TheoBIET/OpenVI/releases)
@@ -40,7 +40,7 @@ be able to read of them is not established yet.
 
 ## A look inside
 
-Screenshots of OpenVI on its maintainer's own copy of the game.
+OpenVI on its maintainer's own copy of the game.
 
 <table>
   <tr>
@@ -49,19 +49,19 @@ Screenshots of OpenVI on its maintainer's own copy of the game.
   </tr>
   <tr>
     <td><img src="docs/media/vehicles.webp" alt="The vehicle catalog: name, make, handling, mass, configurations, colour" /><br /><sub><b>Vehicle catalog</b>: make, handling, mass, configurations; CSV and JSON export.</sub></td>
-    <td><img src="docs/media/outfits.webp" alt="The outfit editor: slots, a character in 3D, palettes and the pieces that fit" /><br /><sub><b>Outfit editor</b>: 2,900 characters and ped models; swap pieces, tints, hair and body, export to Blender.</sub></td>
+    <td><img src="docs/media/live-outfits.webp" alt="The outfit editor: slots, a character in 3D, palettes and the pieces that fit" /><br /><sub><b>Outfit editor</b>: 2,900 characters and ped models; swap pieces, tints, hair and body, export to Blender.</sub></td>
   </tr>
   <tr>
     <td><img src="docs/media/animation.gif" alt="A walk cycle played on a character" /><br /><sub><b>Animations</b>: 61,500 clip dictionaries, played on a character or its skeleton.</sub></td>
     <td><img src="docs/media/weapon.webp" alt="A rifle built from its parts" /><br /><sub><b>Weapons</b>: built from their parts (barrel, stock, magazine, sights…).</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/world-street.webp" alt="A street lined with palm trees in the 3D world" /><br /><sub><b>World</b>: the whole map in 3D, flown through freely, down to the street.</sub></td>
-    <td><img src="docs/media/world-night.webp" alt="The city by night, its lights on" /><br /><sub><b>Weathers and hours</b>: the game's own 24 weathers, through the day; every light outdoors.</sub></td>
+    <td><img src="docs/media/live-street.webp" alt="Moving down a street lined with palm trees in the 3D world" /><br /><sub><b>World</b>: the whole map in 3D, flown through freely, down to the street.</sub></td>
+    <td><img src="docs/media/live-day.webp" alt="The city from dawn to night, its lights coming on" /><br /><sub><b>Weathers and hours</b>: the game's own 24 weathers, through the day; every light outdoors.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/world-beach.webp" alt="The beach at sunset in the 3D world" /><br /><sub><b>Levels of detail</b>: the game's own, from the whole map down to a parasol.</sub></td>
-    <td><img src="docs/media/world-layers.webp" alt="Roads and navigation mesh drawn over a crossroads" /><br /><sub><b>Layers</b>: roads, lights, collision and navigation mesh over the world.</sub></td>
+    <td><img src="docs/media/live-beach.webp" alt="Flying along the beach and the sea in the 3D world" /><br /><sub><b>Levels of detail</b>: the game's own, from the whole map down to a parasol.</sub></td>
+    <td><img src="docs/media/live-layers.webp" alt="Roads and navigation mesh drawn over a crossroads" /><br /><sub><b>Layers</b>: roads, lights, collision and navigation mesh over the world.</sub></td>
   </tr>
   <tr>
     <td><img src="docs/media/clothes.webp" alt="The garment list with one jacket tried on a mannequin" /><br /><sub><b>Clothes</b>: 1,349 garments by slot and cut, tried on a mannequin.</sub></td>
