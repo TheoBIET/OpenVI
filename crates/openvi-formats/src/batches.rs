@@ -1,24 +1,21 @@
 //! Prop batches: models the map files place by the thousand (vegetation, rocks, kerbs) rather than as entities, and the
 //! stand-ins the distant city is made of (`…_batchlod`, `…_batch_slod`). Which files hold batches, and where those lie,
-//! is read once from the head of each map file and kept.
+//! is found with the tree of the world ([`crate::world`]) and kept.
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use anyhow::{Context, Result};
+use openvi_engine::links::Placed as MapPlaced;
+use openvi_engine::map::{self, Batch};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use sixng_core::batches::{self, PropBatch};
-use sixng_core::classify::Kind;
-use sixng_core::export::Workspace;
-use sixng_core::meta7a::Meta;
-use sixng_core::resource::Resource;
 use sixng_core::scan::Entry;
 
 use crate::area::Detail;
 use crate::map::MAP_ARCHIVE;
+use crate::source;
 
 /// The batches of one detail in one map file: where they lie.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -37,10 +34,8 @@ pub(crate) struct Placed {
     pub(crate) drawn_from: f32,
     /// Closer than this, what it stands for is drawn instead, metres.
     pub(crate) near: f32,
-    /// glTF space (Y-up).
-    pub(crate) translation: [f32; 3],
-    pub(crate) rotation: [f32; 4],
-    pub(crate) scale: [f32; 3],
+    /// glTF space (Y-up), column by column.
+    pub(crate) matrix: [f32; 16],
 }
 
 /// The detail a model of a batch stands for, by its name: the game's own words for its stand-ins.
@@ -66,7 +61,7 @@ fn grow(bounds: Option<[f32; 4]>, [min, max]: [[f32; 3]; 2]) -> Option<[f32; 4]>
 }
 
 /// Where the batches of a map file lie, by detail; `name` gives the name of an archetype.
-fn files_of<'a>(offset: u64, found: &[PropBatch], name: impl Fn(u32) -> Option<&'a str>) -> Vec<BatchFile> {
+fn files_of<'a>(offset: u64, found: &[Batch], name: impl Fn(u32) -> Option<&'a str>) -> Vec<BatchFile> {
     [Detail::High, Detail::Low, Detail::Far]
         .into_iter()
         .filter_map(|detail| {
@@ -74,7 +69,7 @@ fn files_of<'a>(offset: u64, found: &[PropBatch], name: impl Fn(u32) -> Option<&
                 .iter()
                 // A model no archive names cannot be shown.
                 .filter(|batch| name(batch.archetype).is_some_and(|name| detail_of(name) == detail))
-                .fold(None, |bounds, batch| grow(bounds, batch.bbox))?;
+                .fold(None, |bounds, batch| grow(bounds, batch.corners))?;
             Some(BatchFile { offset, detail, bounds })
         })
         .collect()
@@ -95,59 +90,36 @@ pub(crate) fn known(work_dir: &Path) -> Option<Arc<Vec<BatchFile>>> {
     {
         return Some(Arc::clone(files));
     }
-    let bytes = std::fs::read(index_dir.join(format!("batches1.{state}.json"))).ok()?;
+    let bytes = std::fs::read(index_dir.join(format!("batches2.{state}.json"))).ok()?;
     let files = Arc::new(serde_json::from_slice(&bytes).ok()?);
     *held = Some((state, Arc::clone(&files)));
     Some(files)
 }
 
-/// Finds every batch of `levels.rpf` (scanned before): the first call reads the head of each map file (minutes;
-/// `progress` counts them). Returns how many files hold some.
-pub fn find(game_root: &Path, work_dir: &Path, progress: impl Fn(u64, u64) + Sync) -> Result<usize> {
-    if let Some(files) = known(work_dir) {
-        return Ok(files.len());
-    }
-    let workspace = Workspace::new(game_root, work_dir);
-    let archive = workspace.resolve(MAP_ARCHIVE)?;
-    let index_dir = workspace.index_dir();
-    let scan = crate::index_cache::load(&index_dir, MAP_ARCHIVE)?;
-    let names = sixng_core::export::model_names(&workspace);
-    let metas: Vec<&Entry> = scan
-        .entries
-        .iter()
-        .filter(|entry| entry.kind == Kind::Resource && entry.sub == "7a")
-        .collect();
-    let total = metas.len() as u64;
-    let done = AtomicU64::new(0);
-    let mut files: Vec<BatchFile> = metas
+/// Where the batches of every map file lie; `name` gives the name of an archetype.
+pub(crate) fn files<'a>(placed: &[MapPlaced], name: impl Fn(u32) -> Option<&'a str> + Sync) -> Vec<BatchFile> {
+    let mut files: Vec<BatchFile> = placed
         .par_iter()
-        .flat_map_iter(|entry| {
-            let count = done.fetch_add(1, Ordering::Relaxed) + 1;
-            if count.is_multiple_of(500) || count == total {
-                progress(count, total);
-            }
-            let Ok(resource) = Resource::load_sys(&archive.path, entry) else {
-                return Vec::new();
-            };
-            let Some(meta) = Meta::parse(&resource) else {
-                return Vec::new();
-            };
-            // The instances lie in the graphics page, which is not read here: the batches come without them.
-            let found = batches::prop_batches(&resource, &meta);
-            files_of(entry.off, &found, |hash| {
-                names.get(&hash).map(|(name, _)| name.as_str())
-            })
-        })
+        .flat_map_iter(|one| files_of(one.offset, &one.file.batches, &name))
         .collect();
     files.sort_by_key(|file| (file.offset, file.detail as u8));
-    for entry in std::fs::read_dir(&index_dir)?.flatten() {
-        if entry.file_name().to_string_lossy().starts_with("batches1.") {
+    files
+}
+
+/// Keeps where batches lie for the state of `levels.rpf`.
+pub(crate) fn keep(index_dir: &Path, state: &str, files: Vec<BatchFile>) -> Result<()> {
+    for entry in std::fs::read_dir(index_dir)?.flatten() {
+        if entry.file_name().to_string_lossy().starts_with("batches") {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-    let path = index_dir.join(format!("batches1.{}_{}.json", scan.size, scan.mtime));
+    let path = index_dir.join(format!("batches2.{state}.json"));
     std::fs::write(&path, serde_json::to_vec(&files)?).context("writing the list of batches")?;
-    Ok(files.len())
+    *MEMORY
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some((state.to_owned(), Arc::new(files)));
+    Ok(())
 }
 
 /// What [`inside`] looks for.
@@ -177,15 +149,18 @@ pub(crate) fn inside(
             && y0 < bounds[3]
             && bounds[1] < y1.max(y0 + 0.01)
     };
+    let Ok(opened) = source::open(archive) else {
+        return Vec::new();
+    };
     let mut found: Vec<Placed> = files
         .par_iter()
         .filter(meets)
         .flat_map_iter(|file| {
             let placed = || {
                 let entry = entries.get(&file.offset)?;
-                let resource = Resource::load_meta(archive, entry).ok()?;
-                let meta = Meta::parse(&resource)?;
-                let list: Vec<Placed> = batches::prop_batches(&resource, &meta)
+                let resource = source::meta(&opened, entry).ok()?;
+                let list: Vec<Placed> = map::read(&resource)?
+                    .batches
                     .into_iter()
                     .filter_map(|batch| {
                         let name = name(batch.archetype)?;
@@ -221,31 +196,24 @@ pub(crate) fn stands_for(name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn place(batch: PropBatch, [x0, y0, x1, y1]: [f32; 4], near: f32) -> Vec<Placed> {
-    let PropBatch {
-        archetype,
-        lod_distance,
-        instances,
-        ..
-    } = batch;
-    instances
+fn place(batch: Batch, [x0, y0, x1, y1]: [f32; 4], near: f32) -> Vec<Placed> {
+    let drawn_from = if batch.distance.is_finite() {
+        batch.distance
+    } else {
+        0.0
+    };
+    batch
+        .instances
         .into_iter()
         .filter(|instance| {
-            let [x, y, z] = instance.p;
-            let sound = z.is_finite() && instance.q.iter().chain(&instance.s).all(|value| value.is_finite());
-            sound && x0 <= x && x < x1 && y0 <= y && y < y1
+            let [x, y, _] = instance.position();
+            instance.is_sound() && x0 <= x && x < x1 && y0 <= y && y < y1
         })
-        .map(|instance| {
-            let ([x, y, z], [qx, qy, qz, qw], [sx, sy, sz]) = (instance.p, instance.q, instance.s);
-            Placed {
-                archetype,
-                drawn_from: if lod_distance.is_finite() { lod_distance } else { 0.0 },
-                near,
-                // RAGE is Z-up, glTF Y-up: (x, y, z) is (x, z, -y).
-                translation: [x, z, -y],
-                rotation: [qx, qz, -qy, qw],
-                scale: [sx, sz, sy],
-            }
+        .map(|instance| Placed {
+            archetype: batch.archetype,
+            drawn_from,
+            near,
+            matrix: instance.matrix(),
         })
         .collect()
 }
@@ -254,20 +222,14 @@ fn place(batch: PropBatch, [x0, y0, x1, y1]: [f32; 4], near: f32) -> Vec<Placed>
 mod tests {
     use super::*;
 
-    fn batch(archetype: u32, bbox: [[f32; 3]; 2]) -> PropBatch {
-        let at = |x: f32, y: f32| batches::PropInstance {
-            p: [x, y, 5.0],
-            q: [0.1, 0.2, 0.3, 0.9],
-            s: [1.0, 2.0, 3.0],
-            tint: [0; 4],
-            raw: (0.0, 0.0, 0, [0; 2]),
+    fn batch(archetype: u32, corners: [[f32; 3]; 2]) -> Batch {
+        let at = |x: f32, y: f32| map::Instance {
+            rows: [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, 5.0]],
         };
-        PropBatch {
+        Batch {
             archetype,
-            name: None,
-            model_id: None,
-            bbox,
-            lod_distance: 120.0,
+            corners,
+            distance: 120.0,
             instances: vec![at(10.0, 20.0), at(500.0, 20.0), at(f32::NAN, 20.0)],
         }
     }
@@ -312,8 +274,6 @@ mod tests {
         let placed = place(batch(1, [[0.0; 3]; 2]), [0.0, 0.0, 128.0, 128.0], 40.0);
         assert_eq!(placed[0].near, 40.0);
         assert_eq!(placed.len(), 1);
-        assert_eq!(placed[0].translation, [10.0, 5.0, -20.0]);
-        assert_eq!(placed[0].rotation, [0.1, 0.3, -0.2, 0.9]);
-        assert_eq!(placed[0].scale, [1.0, 3.0, 2.0]);
+        assert_eq!(placed[0].matrix[12..15], [10.0, 5.0, -20.0]);
     }
 }

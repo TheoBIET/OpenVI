@@ -14,6 +14,7 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rayon = "1"
+openvi-engine = { path = "../openvi-engine" }
 # Pinned to one commit: SixNG changes several times an hour. `default-features = false` drops libopus (and CMake).
 sixng-core = { git = "https://github.com/holdmysocks/SixNG", rev = "e46a7f81053ced73e253cb693bde383efe86aa3f", default-features = false }
 flate2 = { version = "1", optional = true }

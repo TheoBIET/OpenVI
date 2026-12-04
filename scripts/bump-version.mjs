@@ -15,6 +15,7 @@ if (!/^\d+\.\d+\.\d+$/.test(next ?? '')) {
 const json = ['package.json', 'apps/desktop/package.json', 'apps/desktop/src-tauri/tauri.conf.json'];
 const toml = [
   'apps/desktop/src-tauri/Cargo.toml',
+  'crates/openvi-engine/Cargo.toml',
   'crates/openvi-formats/Cargo.toml',
   'crates/openvi-index/Cargo.toml',
 ];

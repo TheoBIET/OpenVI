@@ -2747,12 +2747,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "openvi-engine"
+version = "0.30.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+]
+
+[[package]]
 name = "openvi-formats"
 version = "0.30.0"
 dependencies = [
  "anyhow",
  "flate2",
  "image",
+ "openvi-engine",
  "rayon",
  "serde",
  "serde_json",

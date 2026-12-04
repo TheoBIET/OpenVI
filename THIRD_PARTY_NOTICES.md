@@ -9,6 +9,9 @@ pinned to commit `e46a7f81053ced73e253cb693bde383efe86aa3f`, built without its `
 under the GNU General Public License v3.0 only. Its own notices (AMD addrlib, MIT) are in its
 `THIRD_PARTY_NOTICES.md`.
 
+`crates/openvi-engine`, OpenVI's own reader, follows what SixNG established of the formats (layouts, field hashes,
+how the levels of detail are linked); it is under the same licence, and its authors are credited for that knowledge.
+
 ## bcpack-rs
 
 Texture block decompression, a dependency of `sixng-core`. <https://github.com/Ahmet-Dedeler/bcpack-rs>, commit

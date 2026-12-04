@@ -12,15 +12,17 @@ flowchart TB
   end
   subgraph backend["Rust backend (apps/desktop/src-tauri)"]
     fs["fs: list_dir<br/>confined to the opened folder"]
-    adapter["openvi-formats crate<br/>the only caller of sixng-core"]
+    adapter["openvi-formats crate<br/>the only caller of the engines"]
     indexer["index.rs<br/>index_game · search_index"]
   end
-  sixng["sixng-core<br/>GPL-3.0-only"]
+  engine["openvi-engine<br/>OpenVI's own reader"]
+  sixng["sixng-core<br/>GPL-3.0-only, being replaced"]
   db[("openvi-index<br/>SQLite + FTS5, per game folder")]
 
   explorer -- invoke --> fs
   viewers -- invoke --> adapter
   search -- invoke --> indexer
+  adapter --> engine
   adapter --> sixng
   indexer --> adapter
   indexer --> db
@@ -28,14 +30,15 @@ flowchart TB
 
 ## Decisions
 
-| Decision                                                    | Why                                                                                                                                                                                     |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Explorer first, in the OpenIV tradition                     | It is the tool people expect; data-mining views are built on top of it, not instead of it.                                                                                              |
-| Tauri 2 + React                                             | Small native binaries on all three desktop OSes; the UI is web code.                                                                                                                    |
-| `sixng-core` as a Rust library, pinned to one commit        | It already decodes RPF9 resources, models (glTF), textures, text, placements and metadata. Linking it gives fast, on-demand previews from one executable.                               |
-| One adapter module is the only code that calls `sixng-core` | SixNG changes several times an hour; an update then touches one module.                                                                                                                 |
-| GPL-3.0-only                                                | Required by `sixng-core`, and it keeps OpenVI and its forks open.                                                                                                                       |
-| A local SQLite index with full-text search                  | Archives have no readable table of contents, so content is found by scanning once; the index makes every later search instant. One index per game version allows diffs between updates. |
+| Decision                                                    | Why                                                                                                                                                                                                                           |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Explorer first, in the OpenIV tradition                     | It is the tool people expect; data-mining views are built on top of it, not instead of it.                                                                                                                                    |
+| Tauri 2 + React                                             | Small native binaries on all three desktop OSes; the UI is web code.                                                                                                                                                          |
+| `sixng-core` as a Rust library, pinned to one commit        | It already decodes RPF9 resources, models (glTF), textures, text, placements and metadata. Linking it gives fast, on-demand previews from one executable.                                                                     |
+| One adapter module is the only code that calls `sixng-core` | SixNG changes several times an hour; an update then touches one module.                                                                                                                                                       |
+| OpenVI's own engine, `openvi-engine`, replaces `sixng-core` | Speed where SixNG is slow (it reads 4 MB of the archive for a stream of 3 KB, and each map file three times), and no dependency. A module is adopted once it gives the same results on a real install; see [Engine](#engine). |
+| GPL-3.0-only                                                | Required by `sixng-core`, and it keeps OpenVI and its forks open.                                                                                                                                                             |
+| A local SQLite index with full-text search                  | Archives have no readable table of contents, so content is found by scanning once; the index makes every later search instant. One index per game version allows diffs between updates.                                       |
 
 Alternatives considered: driving `sixng-cli` as a separate process (simpler, but slow full exports and per-preview
 process launches), and writing new decoders from scratch (months of work SixNG has already done).
@@ -71,6 +74,26 @@ its list, a section, an item of a section. `App.tsx` keeps one history of places
 shortcuts all go through `go(place)`. A section opened once stays mounted (`<Activity>`), so its selection and scroll
 are there when one comes back; `useSection` loads a section's data once per game folder and offers a retry, shown by
 `ErrorPanel` (`lib/problem.ts` says what a failure most likely comes from). The filter text is per section.
+
+## Engine
+
+`crates/openvi-engine` is OpenVI's own reader of the game's files. It replaces `sixng-core` module by module, from what
+SixNG established of the formats (credited in `THIRD_PARTY_NOTICES.md`); only `openvi-formats` calls it.
+
+- `read`: an archive open once for every thread (`openvi_formats::source` keeps them), each stream read exactly
+  (positioned reads) and inflated in one call to the size the scan found.
+- `resource`: system and graphics pages, the page beside the streams of a metadata resource.
+- `meta`: metadata resources by their own schema, fields by the hash of their names, without building JSON.
+- `map`: map files: entities (placement, level of detail, parent, distances), prop batches and their instances,
+  archetypes.
+- `links`: which entity stands for which (the parent file found by name, region or position, then by fit).
+
+A module is adopted when a comparison on a real install gives the same output. Map files (the world's tree and its
+batches) were the first: on install 1.0.2.1, 26,922 map files read the same (313,000 entities, 3.7 million batch
+instances) 7.5 times faster, and the world's tree came out byte for byte the same, built in 25 s instead of about ten
+minutes. Still read through `sixng-core`: the scan of archives, models and their export to glTF, textures and their
+stores, characters and outfits, animations, audio, text, shaders, vehicles, weapons, cutscenes, collision and
+navigation meshes, names.
 
 ## Formats adapter
 
@@ -166,7 +189,7 @@ the clip, and its sources `anim.rpf`'s state.
 - World (`openvi_formats::world`, `batches`, `shelf`, `bake`; `lib/worldScene.ts`, `worldTree.ts`, `worldModels.ts`),
   drawn as the game draws it:
   - **Tree.** `world::tree` links every stand-in (SLOD4, 352 models for the whole map, down to LOD) to its children
-    through `sixng_core::lodlinks`, with the distance at which it gives way; kept in `<work>/index/world2.<state>.*`
+    through `openvi_engine::links`, with the distance at which it gives way; kept in `<work>/index/world3.<state>.*`
     and sent as 64 bytes a node. `select` (pure, tested) draws a node until all its children are there, so the world
     never has a hole, and asks for what is missing, the coarsest first.
   - **Cells.** What is drawn up close (entities, vegetation) comes by 128 m cells, the batched stand-ins of the distant

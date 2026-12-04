@@ -63,7 +63,7 @@ struct PlacedInCell {
 /// What is kept of a model for a cell.
 struct InCell {
     offset: u64,
-    transform: sixng_core::meta7a::GltfTransform,
+    matrix: [f32; 16],
     near: f32,
     far: f32,
     parent: Option<u32>,
@@ -378,11 +378,7 @@ fn batched(
             let (_, id) = names.get(&model.archetype)?;
             Some(InCell {
                 offset: shelf.key(id)?,
-                transform: sixng_core::meta7a::GltfTransform {
-                    translation: model.translation,
-                    rotation: model.rotation,
-                    scale: model.scale,
-                },
+                matrix: model.matrix,
                 near: model.near,
                 far: model.drawn_from,
                 parent: None,
@@ -413,41 +409,43 @@ fn close_up(
         .map(|region| region.offset)
         .collect();
     let shelf = Shelf::load(&workspace.index_dir())?;
-    let mut found = Vec::new();
-    for entry in scan.entries.iter().filter(|entry| offsets.contains(&entry.off)) {
-        let Ok(resource) = Resource::load_sys(&archive.path, entry) else {
-            continue;
+    let mut found: Vec<InCell> = Vec::new();
+    let source = crate::source::open(&archive.path)?;
+    let wanted: Vec<&sixng_core::scan::Entry> = scan
+        .entries
+        .iter()
+        .filter(|entry| offsets.contains(&entry.off))
+        .collect();
+    found.par_extend(wanted.par_iter().flat_map_iter(|entry| {
+        let read = || {
+            let resource = crate::source::system(&source, entry).ok()?;
+            openvi_engine::map::read(&resource)
         };
-        let Some(file) = sixng_core::meta7a::map_file(&resource, &names) else {
-            continue;
-        };
-        for (place, entity) in file.entities.iter().enumerate() {
+        let entities = read().map(|file| file.entities).unwrap_or_default();
+        let (names, shelf) = (&names, &shelf);
+        entities.into_iter().enumerate().filter_map(move |(place, entity)| {
             let [x, y, _] = entity.position;
             let inside = bounds[0] <= x && x < bounds[2] && bounds[1] <= y && y < bounds[3];
-            // Entities left at the origin are not placed in the world (unplaced templates).
-            let unplaced = x.abs() < 1.0 && y.abs() < 1.0;
-            if !inside || unplaced || !Detail::High.shows(entity) || tree.holds(entity) {
-                continue;
+            if !inside || entity.level.coarseness() > 0 || tree.holds(&entity) {
+                return None;
             }
-            let Some(offset) = model_of(entity, &shelf) else {
-                continue;
-            };
-            found.push(InCell {
-                offset,
-                transform: entity.gltf.clone(),
+            let (translation, rotation, scale) = entity.transform();
+            Some(InCell {
+                offset: crate::world::model_of(&entity, names, shelf)?,
+                matrix: compose(translation, rotation, scale),
                 near: 0.0,
-                far: tree.drawn_from(entity),
+                far: tree.drawn_from(&entity),
                 parent: tree.stand_in(entry.off, place),
-            });
-        }
-    }
+            })
+        })
+    }));
     Ok(found)
 }
 
 /// Cell `(column, row)` of `size` metres (`[column × size, (column + 1) × size)` in x, the same with rows in y): up
 /// close, its entities and what prop batches place; farther, the batched stand-ins (the others are in the tree of
 /// [`crate::world`], which must have been built). Its models are not exported here: the view asks for those it sees.
-/// /// kept as a manifest in `<work>/cells/<levels.rpf state>/`, which later requests read at once.
+/// Kept as a manifest in `<work>/cells/<levels.rpf state>/`, which later requests read at once.
 pub fn map_cell(game_root: &Path, work_dir: &Path, at: CellAt) -> Result<Cell> {
     let CellAt {
         column,
@@ -458,7 +456,7 @@ pub fn map_cell(game_root: &Path, work_dir: &Path, at: CellAt) -> Result<Cell> {
     let workspace = Workspace::new(game_root, work_dir);
     let scan = crate::index_cache::load(&workspace.index_dir(), MAP_ARCHIVE)?;
     let state = work_dir.join("cells").join(format!("{}_{}", scan.size, scan.mtime));
-    let folder = state.join(format!("{}{size:.0}_tree3", detail.folder()));
+    let folder = state.join(format!("{}{size:.0}_tree4", detail.folder()));
     let manifest = folder.join(format!("{column}_{row}.cell.json"));
     let cached = std::fs::read(&manifest)
         .ok()
@@ -484,11 +482,7 @@ pub fn map_cell(game_root: &Path, work_dir: &Path, at: CellAt) -> Result<Cell> {
         .into_iter()
         .map(|model| PlacedInCell {
             model: model.offset,
-            matrix: compose(
-                model.transform.translation,
-                model.transform.rotation,
-                model.transform.scale,
-            ),
+            matrix: model.matrix,
             near: model.near,
             far: model.far,
             parent: model.parent,

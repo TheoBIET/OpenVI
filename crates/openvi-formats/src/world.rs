@@ -1,25 +1,24 @@
 //! The world as the game draws it: a tree of stand-ins. A few hundred models cover the whole map; each gives way to
-//! finer ones as one comes closer, down to the entities drawn up close. Who stands for whom is not stored outright:
-//! SixNG finds it (`lodlinks`), and what comes of it is kept for the state of `levels.rpf`.
+//! finer ones as one comes closer, down to the entities drawn up close. Who stands for whom is not stored outright: the
+//! engine finds it (`openvi_engine::links`), and what comes of it is kept for the state of `levels.rpf`.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::BufRead;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
+use openvi_engine::links::{self, Place, Placed};
+use openvi_engine::map::{self, Entity, Level};
 use rayon::prelude::*;
-use serde::Deserialize;
 use sixng_core::classify::Kind;
 use sixng_core::export::Workspace;
-use sixng_core::lodlinks::{self, ArchLod};
-use sixng_core::meta7a::{Entity, map_file};
-use sixng_core::resource::Resource;
 use sixng_core::scan::Entry;
 
-use crate::area::model_of;
+use crate::batches::{self, BatchFile};
 use crate::map::MAP_ARCHIVE;
 use crate::shelf::Shelf;
+use crate::source;
 
 /// Entities without a stand-in that are seen from this far, or farther, are part of the tree, metres.
 const ALONE: f32 = 260.0;
@@ -130,36 +129,31 @@ impl Tree {
 
     /// How far `entity` is drawn from: its own distance, else its archetype's.
     pub(crate) fn drawn_from(&self, entity: &Entity) -> f32 {
-        own_distance(entity)
+        entity
+            .distance
             .or_else(|| self.distance(entity.archetype))
-            .unwrap_or(120.0)
+            .unwrap_or(USUAL)
     }
 
     /// Whether an entity without a stand-in is a node of the tree rather than of a cell.
     pub(crate) fn holds(&self, entity: &Entity) -> bool {
-        entity.lod["level"] == "ORPHAN_HD" && self.drawn_from(entity) >= ALONE
+        entity.level == Level::Alone && self.drawn_from(entity) >= ALONE
     }
 }
 
-fn positive(value: &serde_json::Value) -> Option<f32> {
-    let value = value.as_f64()? as f32;
-    (value.is_finite() && value > 0.0).then_some(value)
-}
+/// How far a model is drawn from when nothing says it, metres.
+const USUAL: f32 = 120.0;
 
-fn own_distance(entity: &Entity) -> Option<f32> {
-    positive(&entity.lod["lod_dist"])
-}
+/// Models by the hash of their names: the name, and where the model is.
+pub(crate) type Names = HashMap<u32, (String, String)>;
 
-/// The level of a stand-in, coarsest highest; `None` for what is drawn up close.
-fn level_of(entity: &Entity) -> Option<u32> {
-    match entity.lod["level"].as_str()? {
-        "LOD" => Some(1),
-        "SLOD1" => Some(2),
-        "SLOD2" => Some(3),
-        "SLOD3" => Some(4),
-        "SLOD4" => Some(5),
-        _ => None,
+/// The key of the model of an entity and whether it is drawn at all.
+pub(crate) fn model_of(entity: &Entity, names: &Names, shelf: &Shelf) -> Option<u64> {
+    let (name, id) = names.get(&entity.archetype)?;
+    if map::is_proxy(name) || !entity.is_placed() {
+        return None;
     }
+    shelf.key(id)
 }
 
 /// One entity kept for the tree: where it is (map file and place in it) and what it is.
@@ -170,37 +164,36 @@ struct Kept {
 }
 
 /// The stand-ins of a map file, and the entities alone seen from afar.
-fn kept_of(offset: u64, entities: &[Entity], distances: &HashMap<u32, f32>, shelf: &Shelf) -> Vec<Kept> {
+fn kept_of(
+    offset: u64,
+    entities: &[Entity],
+    distances: &HashMap<u32, f32>,
+    model: impl Fn(&Entity) -> Option<u64>,
+) -> Vec<Kept> {
     entities
         .iter()
         .enumerate()
         .filter_map(|(place, entity)| {
-            // Entities left at the origin are not placed in the world (unplaced templates).
-            let unplaced = entity.position[0].abs() < 1.0 && entity.position[1].abs() < 1.0;
-            let sound = entity.position.iter().all(|value| value.is_finite());
-            if unplaced || !sound || entity.render == Some(false) {
+            let drawn = entity
+                .distance
+                .or_else(|| distances.get(&entity.archetype).copied())
+                .unwrap_or(USUAL);
+            let level = entity.level.coarseness();
+            if level == 0 && !(entity.level == Level::Alone && drawn >= ALONE) {
                 return None;
             }
-            let drawn = own_distance(entity)
-                .or_else(|| distances.get(&entity.archetype).copied())
-                .unwrap_or(120.0);
-            let level = match level_of(entity) {
-                Some(level) => level,
-                None if entity.lod["level"] == "ORPHAN_HD" && drawn >= ALONE => 0,
-                None => return None,
-            };
+            let (translation, rotation, scale) = entity.transform();
             Some(Kept {
                 file: offset,
                 place: place as u32,
                 node: Node {
-                    offset: model_of(entity, shelf)?,
-                    translation: entity.gltf.translation,
-                    rotation: entity.gltf.rotation,
-                    scale: entity.gltf.scale,
-                    children_within: if level == 0 {
-                        0.0
-                    } else {
-                        positive(&entity.lod["child_lod_dist"]).unwrap_or(0.0)
+                    offset: model(entity)?,
+                    translation,
+                    rotation,
+                    scale,
+                    children_within: match level {
+                        0 => 0.0,
+                        _ => entity.child_distance.unwrap_or(0.0),
                     },
                     drawn_within: drawn,
                     parent: -1,
@@ -211,31 +204,8 @@ fn kept_of(offset: u64, entities: &[Entity], distances: &HashMap<u32, f32>, shel
         .collect()
 }
 
-/// A line of SixNG's list of parents: the map file, and for each of its entities which other stands for it.
-#[derive(Deserialize)]
-struct Line {
-    map: String,
-    parents: Vec<Link>,
-}
-
-#[derive(Deserialize)]
-struct Link {
-    index: u32,
-    kind: String,
-    map: String,
-    #[serde(default)]
-    parent_index: Option<u32>,
-    #[serde(default)]
-    level_ok: Option<bool>,
-}
-
-/// Offset of an entry from its id (`levels.rpf@1a2b`).
-fn offset_of(id: &str) -> Option<u64> {
-    u64::from_str_radix(id.rsplit('@').next()?, 16).ok()
-}
-
-/// Links `kept` (coarsest first) by the lines of SixNG's list.
-fn link(mut kept: Vec<Kept>, lines: impl Iterator<Item = String>, distances: HashMap<u32, f32>) -> Tree {
+/// Links `kept` (coarsest first) by the parents of each file's entities.
+fn link(mut kept: Vec<Kept>, parents: Vec<(u64, Vec<(u32, Place)>)>, distances: HashMap<u32, f32>) -> Tree {
     kept.sort_by(|a, b| {
         b.node
             .level
@@ -243,32 +213,24 @@ fn link(mut kept: Vec<Kept>, lines: impl Iterator<Item = String>, distances: Has
             .then(a.file.cmp(&b.file))
             .then(a.place.cmp(&b.place))
     });
-    let by_place: HashMap<(u64, u32), u32> = kept
+    let by_place: HashMap<Place, u32> = kept
         .iter()
         .enumerate()
         .map(|(id, kept)| ((kept.file, kept.place), id as u32))
         .collect();
     let mut leaves: HashMap<u64, HashMap<u32, u32>> = HashMap::new();
     let mut nodes: Vec<Node> = kept.into_iter().map(|kept| kept.node).collect();
-    for line in lines {
-        let Ok(line) = serde_json::from_str::<Line>(&line) else {
-            continue;
-        };
-        let Some(file) = offset_of(&line.map) else { continue };
-        for found in line.parents {
-            if found.kind != "entity" || found.level_ok == Some(false) {
+    for (file, found) in parents {
+        for (place, parent) in found {
+            let Some(parent) = by_place.get(&parent).copied() else {
                 continue;
-            }
-            let parent = offset_of(&found.map)
-                .zip(found.parent_index)
-                .and_then(|place| by_place.get(&place).copied());
-            let Some(parent) = parent else { continue };
-            match by_place.get(&(file, found.index)) {
+            };
+            match by_place.get(&(file, place)) {
                 // Coarser ones come first: a node is never its own ancestor.
                 Some(child) if parent < *child => nodes[*child as usize].parent = parent as i32,
                 Some(_) => {}
                 None => {
-                    leaves.entry(file).or_default().insert(found.index, parent);
+                    leaves.entry(file).or_default().insert(place, parent);
                 }
             }
         }
@@ -298,7 +260,7 @@ fn link(mut kept: Vec<Kept>, lines: impl Iterator<Item = String>, distances: Has
 type Loaded = (String, Arc<Tree>);
 
 /// The tree for the current state of `levels.rpf` (scanned before): from memory, from its cache, or built (the first
-/// time reads every map file twice: minutes; `progress` counts them).
+/// time reads every map file; `progress` counts them), along with where prop batches lie.
 pub fn tree(
     game_root: &Path,
     work_dir: &Path,
@@ -317,7 +279,7 @@ pub fn tree(
     {
         return Ok(Arc::clone(tree));
     }
-    let file = |part: &str| index_dir.join(format!("world2.{state}.{part}"));
+    let file = |part: &str| index_dir.join(format!("world3.{state}.{part}"));
     let cached = || {
         let nodes = std::fs::read(file("nodes")).ok()?;
         let leaves = std::fs::read(file("leaves")).ok()?;
@@ -331,7 +293,8 @@ pub fn tree(
     let tree = match cached() {
         Some(tree) => tree,
         None => {
-            let tree = build(&workspace, &scan.entries, progress)?;
+            let (tree, found) = build(&workspace, &scan.entries, progress)?;
+            batches::keep(&index_dir, &state, found)?;
             for entry in std::fs::read_dir(&index_dir)?.flatten() {
                 if entry.file_name().to_string_lossy().starts_with("world") {
                     let _ = std::fs::remove_file(entry.path());
@@ -341,8 +304,6 @@ pub fn tree(
             std::fs::write(file("leaves"), tree.leaf_bytes())?;
             let distances: Vec<(u32, f32)> = tree.distances.iter().map(|(hash, far)| (*hash, *far)).collect();
             std::fs::write(file("json"), serde_json::to_vec(&distances)?)?;
-            // SixNG's own list is ten times as large, and has been read.
-            let _ = std::fs::remove_file(lodlinks::parents_path(&workspace));
             tree
         }
     };
@@ -355,48 +316,54 @@ fn build(
     workspace: &Workspace,
     entries: &[Entry],
     progress: impl Fn(u64, u64) + Send + Sync + 'static,
-) -> Result<Tree> {
+) -> Result<(Tree, Vec<BatchFile>)> {
     let archive = workspace.resolve(MAP_ARCHIVE)?;
+    let source = source::open(&archive.path)?;
+    let names = sixng_core::export::model_names(workspace);
+    let shelf = Shelf::load(&workspace.index_dir())?;
     let metas: Vec<&Entry> = entries
         .iter()
         .filter(|entry| entry.kind == Kind::Resource && entry.sub == "7a")
         .collect();
     let total = metas.len() as u64;
-    let report = Arc::new(progress);
-    let counting = Arc::clone(&report);
-    lodlinks::build(
-        workspace,
-        &archive,
-        &metas,
-        Arc::new(move |_, done, _| counting(done, total * 2)),
-    )?;
-    let known: HashMap<u32, ArchLod> = lodlinks::load_archetype_lod(workspace);
-    let distances: HashMap<u32, f32> = known
-        .iter()
-        .filter(|(_, lod)| lod.lod_dist.is_finite() && lod.lod_dist > 0.0)
-        .map(|(hash, lod)| (*hash, lod.lod_dist))
-        .collect();
-    let names = sixng_core::export::model_names(workspace);
-    let shelf = Shelf::load(&workspace.index_dir())?;
-    let done = std::sync::atomic::AtomicU64::new(0);
-    let kept: Vec<Kept> = metas
+    let done = AtomicU64::new(0);
+    let mut files: Vec<Placed> = metas
         .par_iter()
-        .flat_map_iter(|entry| {
-            let count = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        .filter_map(|entry| {
+            let count = done.fetch_add(1, Ordering::Relaxed) + 1;
             if count.is_multiple_of(500) || count == total {
-                report(total + count, total * 2);
+                progress(count, total);
             }
-            let read = || {
-                let resource = Resource::load_sys(&archive.path, entry).ok()?;
-                let file = map_file(&resource, &names)?;
-                Some(kept_of(entry.off, &file.entities, &distances, &shelf))
-            };
-            read().unwrap_or_default()
+            let resource = source::system(&source, entry).ok()?;
+            Some(Placed {
+                offset: entry.off,
+                file: map::read(&resource)?,
+            })
         })
         .collect();
-    let list = std::fs::File::open(lodlinks::parents_path(workspace)).map_err(|error| anyhow!(error))?;
-    let lines = std::io::BufReader::new(list).lines().map_while(Result::ok);
-    Ok(link(kept, lines, distances))
+    files.sort_by_key(|placed| placed.offset);
+    let archetypes = links::archetypes(&files);
+    let distances: HashMap<u32, f32> = archetypes
+        .values()
+        .filter(|archetype| archetype.distance.is_finite() && archetype.distance > 0.0)
+        .map(|archetype| (archetype.name, archetype.distance))
+        .collect();
+    let kept: Vec<Kept> = files
+        .par_iter()
+        .flat_map_iter(|placed| {
+            kept_of(placed.offset, &placed.file.entities, &distances, |entity| {
+                model_of(entity, &names, &shelf)
+            })
+        })
+        .collect();
+    let parents_of = links::parents_of(&files, &archetypes);
+    let parents: Vec<(u64, Vec<(u32, Place)>)> = (0..files.len())
+        .into_par_iter()
+        .map(|at| (files[at].offset, parents_of(at)))
+        .filter(|(_, found)| !found.is_empty())
+        .collect();
+    let batches = batches::files(&files, |hash| names.get(&hash).map(|(name, _)| name.as_str()));
+    Ok((link(kept, parents, distances), batches))
 }
 
 /// How many nodes of each level a tree has, coarsest first (to log, and to test).
@@ -430,20 +397,15 @@ mod tests {
     }
 
     fn linked() -> Tree {
-        let lines = [
+        let parents = vec![
             // The finer stand-in of file 2 belongs to the coarser of file 1.
-            r#"{"map":"levels.rpf@2","parents":[{"index":0,"kind":"entity","map":"levels.rpf@1","parent_index":0,"level_ok":true}]}"#,
-            // Entities drawn up close: one of a stand-in, one of a batch, one mislinked, one of nothing known.
-            r#"{"map":"levels.rpf@3","parents":[
-                {"index":7,"kind":"entity","map":"levels.rpf@2","parent_index":0,"level_ok":true},
-                {"index":8,"kind":"batch","map":"levels.rpf@2","batch":1},
-                {"index":9,"kind":"entity","map":"levels.rpf@1","parent_index":0,"level_ok":false},
-                {"index":10,"kind":"entity","map":"levels.rpf@9","parent_index":0,"level_ok":true}]}"#,
-            "not json",
+            (2, vec![(0, (1, 0))]),
+            // Entities drawn up close: one of a stand-in, one of nothing known.
+            (3, vec![(7, (2, 0)), (10, (9, 0))]),
         ];
         link(
             vec![kept(2, 0, 1), kept(1, 0, 2), kept(4, 0, 2)],
-            lines.into_iter().map(|line| line.replace('\n', "")),
+            parents,
             HashMap::from([(5, 80.0)]),
         )
     }
@@ -454,8 +416,6 @@ mod tests {
         assert_eq!(levels(&tree), [(2, 2), (1, 1)]);
         assert_eq!(tree.nodes[2].parent, 0);
         assert_eq!(tree.stand_in(3, 7), Some(2));
-        assert_eq!(tree.stand_in(3, 8), None);
-        assert_eq!(tree.stand_in(3, 9), None);
         assert_eq!(tree.stand_in(3, 10), None);
         // One that stands for nothing never gives way.
         assert_eq!(tree.nodes[0].children_within, 200.0);
@@ -469,11 +429,5 @@ mod tests {
         assert_eq!(tree.bytes().len(), 3 * NODE_BYTES);
         assert_eq!(Tree::read_nodes(&tree.bytes()), tree.nodes);
         assert_eq!(Tree::read_leaves(&tree.leaf_bytes()), tree.leaves);
-    }
-
-    #[test]
-    fn ids_hold_the_offset() {
-        assert_eq!(offset_of("levels.rpf@1a"), Some(26));
-        assert_eq!(offset_of("nothing"), None);
     }
 }

@@ -71,7 +71,32 @@ files, decryption, Bink playback, a command line tool.
 - [x] Hash calculator
 - [x] Models nothing places
 
-## 7. Quality
+## 7. OpenVI's own engine (no more `sixng-core`)
+
+Each module is adopted once it reads a real install the same as SixNG; then SixNG's is dropped.
+
+- [x] Archive reads and resources; metadata; map files; level-of-detail links
+- [ ] Archive scan (the carving of zlib streams) and its index
+- [ ] Models (drawables, fragments, dictionaries) straight to the GPU's bytes, without glTF or PNG
+- [ ] Textures and their stores (untiling, BC packing), materials and shaders
+- [ ] Collision, navigation meshes, paths, lights, height map, time cycle
+- [ ] Characters, outfits, hair, body shapes, tints
+- [ ] Animations, cutscenes, audio, text, names, shaders, vehicles, weapons
+- [ ] Glossary of what was learnt, so that later formats do not need SixNG
+
+## 8. World, next (ideas from Leonida Unfolded's renderer, not its archive access)
+
+- [ ] Sun shadows in cascades, contact shadows
+- [ ] The sea: waves, reflections; inland water
+- [ ] Sky by scattering, clouds
+- [ ] Impostors for distant vegetation, simplified skyline
+- [ ] Dynamic resolution while moving
+- [ ] On foot, with collision
+- [ ] The game's own visual settings (fade lengths, distances)
+- [ ] A frame-rate bench on a fixed route
+- [ ] A sample island without game files, for the website
+
+## 9. Quality
 
 - [x] Frontend tests (pure modules, `node --test`)
 - [ ] Code signing (needs certificates from the maintainer)

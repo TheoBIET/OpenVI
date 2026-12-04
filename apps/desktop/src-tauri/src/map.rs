@@ -4,7 +4,6 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use openvi_formats::area::{self, Area, Cell, CellAt, Detail, InteriorScene, interior_scene, map_area, map_cell};
-use openvi_formats::batches;
 use openvi_formats::ground::{self, Grid, Ground};
 use openvi_formats::map::{Interior, MAP_ARCHIVE, MapSummary, map_index};
 use openvi_formats::names;
@@ -167,7 +166,7 @@ fn shape_bytes(found: &[shapes::Shape]) -> Vec<u8> {
 }
 
 /// The tree of the world (64 bytes a node, see `world::Tree::bytes`), with what prop batches place found on the way.
-/// The first call reads every map file three times (counted as `catalog-progress`): minutes.
+/// The first call reads every map file (counted as `catalog-progress`).
 #[tauri::command]
 pub async fn world_tree(app: AppHandle, root: PathBuf) -> Result<Response, String> {
     job::run(app, root, |job| {
@@ -175,10 +174,6 @@ pub async fn world_tree(app: AppHandle, root: PathBuf) -> Result<Response, Strin
         let counting = job.reporter.clone();
         let tree = world::tree(&job.root, &job.work, move |done, total| {
             counting.count("Linking the world's levels of detail", done, total);
-        })?;
-        let counting = job.reporter.clone();
-        batches::find(&job.root, &job.work, move |done, total| {
-            counting.count("Finding the vegetation and the distant city", done, total);
         })?;
         Ok(tree.bytes())
     })
