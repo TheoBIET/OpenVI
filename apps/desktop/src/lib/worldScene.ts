@@ -39,6 +39,8 @@ export type WorldHandle = {
   /** Hour of the day, 0 to 24: the sun, the sky, the light. */
   setTime: (hour: number) => void;
   setWater: (shown: boolean) => void;
+  /** The sun's shadows. */
+  setShadows: (shown: boolean) => void;
   /** Flying speed, metres a second. */
   setSpeed: (speed: number) => void;
   /** How far details are seen: 1 is the game's own distances. */
@@ -103,6 +105,12 @@ function softDisc(): THREE.Texture {
   }
   return new THREE.CanvasTexture(canvas);
 }
+
+/** The sun's shadow: its map's side, how far around the camera it reaches, and how deep, metres. */
+const SHADOW_MAP = 4096;
+const SHADOW_REACH = 220;
+const SHADOW_DEPTH = 1600;
+const UP = new THREE.Vector3(0, 1, 0);
 
 /** What a node of this level is, in the words of the view. */
 function detailOf(level: number): Detail {
@@ -191,6 +199,23 @@ export function mountWorld(
   scene.add(sky);
   const sun = new THREE.DirectionalLight(0xffffff, 2.5);
   scene.add(sun, sun.target);
+  // The sun's shadow over what is near the camera.
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  // Looked at from the DevTools while developing.
+  if (import.meta.env.DEV) Reflect.set(window, '__world', { renderer, scene, sun });
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
+  const reach = sun.shadow.camera;
+  reach.left = -SHADOW_REACH;
+  reach.right = SHADOW_REACH;
+  reach.top = SHADOW_REACH;
+  reach.bottom = -SHADOW_REACH;
+  reach.near = 1;
+  reach.far = SHADOW_DEPTH;
+  reach.updateProjectionMatrix();
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.6;
   const ambient = new THREE.HemisphereLight(0xbfd8ff, 0x8a8172, 1.2);
   scene.add(ambient);
   const fog = new THREE.FogExp2(0xb8c8d8, 0.0003);
@@ -285,6 +310,8 @@ export function mountWorld(
       ambient.intensity = Math.min(ambient.intensity, 2.6);
       fog.color.multiply(new THREE.Color(...key.sky));
     }
+    // Only the sun or the moon high enough casts one.
+    sun.shadow.intensity = Math.min(Math.max(elevation * 6, 0), 1) * (1 - 0.7 * cover);
     // In a thick fog one sees no sky, only the fog; the sky of the night is a plain dark one.
     const thick = fog.density > 0.002;
     const night = elevation < -0.1;
@@ -740,6 +767,8 @@ export function mountWorld(
   let statusAt = 0;
   const forward = new THREE.Vector3();
   const right = new THREE.Vector3();
+  const shadowAt = new THREE.Vector3();
+  const towardsSun = new THREE.Quaternion();
   function render(now: number) {
     frameId = requestAnimationFrame(render);
     const delta = Math.min((now - last) / 1000, 0.1);
@@ -754,8 +783,14 @@ export function mountWorld(
     if (move(['KeyA', 'KeyQ', 'ArrowLeft'])) camera.position.addScaledVector(right, -step);
     if (move(['Space', 'KeyE'])) camera.position.y += step;
     if (move(['KeyC', 'ControlLeft'])) camera.position.y -= step;
-    sun.position.copy(camera.position).addScaledVector(sunDirection, 500);
-    sun.target.position.copy(camera.position);
+    // Moved by whole texels of its map, or the edges of shadows would crawl as one flies.
+    const texel = (SHADOW_REACH * 2) / SHADOW_MAP;
+    shadowAt.copy(camera.position).applyQuaternion(towardsSun.setFromUnitVectors(sunDirection, UP).invert());
+    shadowAt.set(Math.round(shadowAt.x / texel) * texel, shadowAt.y, Math.round(shadowAt.z / texel) * texel);
+    shadowAt.applyQuaternion(towardsSun.invert());
+    sun.target.position.copy(shadowAt);
+    sun.position.copy(shadowAt).addScaledVector(sunDirection, SHADOW_DEPTH / 2);
+    sun.target.updateMatrixWorld();
     sky.position.copy(camera.position);
     renderer.render(scene, camera);
     frames++;
@@ -793,6 +828,10 @@ export function mountWorld(
     },
     setMode,
     setWeather,
+    setShadows(shown) {
+      renderer.shadowMap.enabled = shown;
+      sun.castShadow = shown;
+    },
     setRoads: (buffer) => fill(roadLines, buffer ? readRoads(buffer, true) : null, 0.6),
     setLights: (buffer) => fill(lightPoints, buffer ? readLights(buffer, true) : null, 0),
     setShapes,

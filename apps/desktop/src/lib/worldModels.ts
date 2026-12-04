@@ -171,6 +171,11 @@ class Page {
     // What is see-through over what is not.
     this.mesh.renderOrder = kind === 2 ? 1 : 0;
     this.mesh.userData['page'] = this;
+    // Glass and water let the sun through.
+    this.mesh.castShadow = kind !== 2;
+    this.mesh.receiveShadow = true;
+    // Leaves cast the shadow of their shape, not of their cards.
+    if (kind === 1) this.mesh.customDepthMaterial = depthOf(layers.texture);
   }
 
   add(geometry: THREE.BufferGeometry): number {
@@ -219,10 +224,34 @@ class Page {
   dispose() {
     this.mesh.dispose();
     this.material.dispose();
+    this.mesh.customDepthMaterial?.dispose();
   }
 }
 
 const SPARE = new THREE.Matrix4();
+
+/** The depth of what is cut out of its texture, for the shadow of the sun. */
+function depthOf(texture: THREE.Texture): THREE.MeshDepthMaterial {
+  const material = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms['layers'] = { value: texture };
+    shader.vertexShader = shader.vertexShader.replace(
+      'void main() {',
+      ['attribute vec2 layer;', 'varying vec3 vTile;', 'void main() {', '  vTile = vec3(uv, layer.x);'].join('\n'),
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      'void main() {',
+      [
+        'uniform mediump sampler2DArray layers;',
+        'varying vec3 vTile;',
+        'void main() {',
+        '  if (texture(layers, vTile).a < 0.5) discard;',
+      ].join('\n'),
+    );
+  };
+  material.customProgramCacheKey = () => 'world:depth';
+  return material;
+}
 
 /** Lambert light over a layer of an array, times the colour of the vertex. */
 function materialOf(texture: THREE.Texture, kind: number, bothSides: boolean): THREE.MeshLambertMaterial {

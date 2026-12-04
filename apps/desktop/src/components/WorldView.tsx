@@ -1,4 +1,4 @@
-import { Bookmark, Compass, Layers, Map as MapIcon, MapPin, Search, Sun, Trash2, Waves, X } from 'lucide-react';
+import { Bookmark, Compass, SunDim, Layers, Map as MapIcon, MapPin, Search, Sun, Trash2, Waves, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Outcome } from '../lib/actions';
@@ -80,6 +80,7 @@ export function WorldView({
   const [status, setStatus] = useState<WorldStatus | null>(null);
   const [hour, setHour] = useState(10.5);
   const [water, setWater] = useState(true);
+  const [shadows, setShadows] = useState(true);
   const [speed, setSpeed] = useState(25);
   const [detail, setDetail] = useState(1);
   const [target, setTarget] = useState('');
@@ -150,6 +151,7 @@ export function WorldView({
 
   useEffect(() => handle.current?.setTime(hour), [hour, mounted]);
   useEffect(() => handle.current?.setWater(water), [water, mounted]);
+  useEffect(() => handle.current?.setShadows(shadows), [shadows, mounted]);
   useEffect(() => handle.current?.setSpeed(speed), [speed, mounted]);
   useEffect(() => handle.current?.setDetail(detail), [detail, mounted]);
 
@@ -403,6 +405,16 @@ export function WorldView({
           />
           <Waves className="size-3.5" />
           Sea
+        </label>
+        <label className="mt-1 flex items-center gap-2 text-muted-foreground" title="The sun's shadows near the camera">
+          <input
+            type="checkbox"
+            checked={shadows}
+            onChange={(event) => setShadows(event.target.checked)}
+            className="accent-primary"
+          />
+          <SunDim className="size-3.5" />
+          Shadows
         </label>
         <div className="mt-3 grid grid-cols-2 gap-2">
           <select

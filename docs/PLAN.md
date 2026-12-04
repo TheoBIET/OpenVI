@@ -86,7 +86,8 @@ Each module is adopted once it reads a real install the same as SixNG; then SixN
 
 ## 8. World, next (ideas from Leonida Unfolded's renderer, not its archive access)
 
-- [ ] Sun shadows in cascades, contact shadows
+- [x] Sun shadows near the camera (one map that follows it)
+- [ ] Shadows in cascades, farther; contact shadows
 - [ ] The sea: waves, reflections; inland water
 - [ ] Sky by scattering, clouds
 - [ ] Impostors for distant vegetation, simplified skyline
