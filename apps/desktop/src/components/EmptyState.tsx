@@ -7,7 +7,7 @@ export function EmptyState({ error, onOpen }: { error: string | null; onOpen: ()
     <main className="flex flex-1 items-center justify-center p-10">
       <div className="flex max-w-sm flex-col items-center text-center">
         <Logo className="mb-5 size-14" />
-        <h1 className="font-display text-3xl text-foreground">Open your GTA VI folder</h1>
+        <h1 className="font-display text-3xl text-foreground">Open your game folder</h1>
         <p className="mt-1.5 text-muted-foreground">
           The folder that holds <span className="font-mono">common.rpf</span>,{' '}
           <span className="font-mono">levels.rpf</span> and <span className="font-mono">packs.rpf</span>. OpenVI reads

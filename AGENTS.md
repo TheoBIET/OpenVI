@@ -1,6 +1,6 @@
 # OpenVI
 
-Open-source (GPL-3.0-only) desktop explorer and data-mining toolkit for GTA VI files, in the OpenIV tradition:
+Open-source (GPL-3.0-only) desktop explorer and data-mining toolkit for RAGE-engine game files (GTA VI today), in the OpenIV tradition:
 Tauri 2 app, Rust backend, React 19 + Tailwind 4 UI, pnpm + turbo monorepo.
 
 ## Where things are

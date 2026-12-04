@@ -1,6 +1,6 @@
 ---
 name: OpenVI
-description: A dense, dark desktop explorer for GTA VI files, lit by one magenta-violet-cyan accent.
+description: A dense, dark desktop explorer for game files, lit by one magenta-violet-cyan accent.
 colors:
   background: '#121212'
   card: '#171717'

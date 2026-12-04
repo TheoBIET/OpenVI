@@ -247,7 +247,7 @@ export function App() {
   }
 
   async function chooseGameFolder() {
-    const path = await open({ directory: true, title: 'Open GTA VI folder' });
+    const path = await open({ directory: true, title: 'Open game folder' });
     if (typeof path === 'string') await openGameFolder(path);
   }
 

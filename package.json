@@ -2,7 +2,7 @@
   "name": "openvi",
   "version": "0.31.0",
   "private": true,
-  "description": "Open-source data-mining toolkit for GTA VI files: browse RPF9 archives, view models, catalog vehicles, weapons and missions",
+  "description": "Open-source data-mining toolkit for RAGE-engine game files: browse RPF archives, view models, catalog vehicles, weapons and missions",
   "license": "GPL-3.0-only",
   "author": "Théo BIET",
   "repository": {

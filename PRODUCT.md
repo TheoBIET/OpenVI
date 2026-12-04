@@ -20,8 +20,9 @@ The maintainer is a fullstack developer, not a game or shader developer, and jud
 
 ## Product Purpose
 
-OpenVI is a desktop **file explorer** for a GTA VI install, in the OpenIV tradition, that grows into a **data-mining
-workbench**. The explorer is the backbone: folders, RPF9 archives, resources by type with recovered names, previews
+OpenVI is a desktop **file explorer** for the files of games built on the RAGE engine, in the OpenIV tradition, that
+grows into a **data-mining workbench**. It reads GTA VI today; GTA IV, GTA V and RDR 2 are wanted and not supported
+yet. The explorer is the backbone: folders, RPF9 archives, resources by type with recovered names, previews
 (3D models, textures, text, audio), local exports. Game-data features that are not about one file are **sections**
 (tabs) beside it, sharing the same viewers.
 

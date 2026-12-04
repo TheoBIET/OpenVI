@@ -1,7 +1,7 @@
 <div align="center">
   <img src="apps/desktop/app-icon.svg" width="96" alt="OpenVI" />
   <h1>OpenVI</h1>
-  <p><strong>An unofficial, open-source explorer and data-mining toolkit for GTA VI files, in the spirit of OpenIV.</strong></p>
+  <p><strong>An unofficial, open-source explorer and data-mining toolkit for the files of RAGE-engine games, in the spirit of OpenIV.</strong></p>
   <p>Browse the folders and RPF9 archives of your own install, look inside them, and catalog what the game holds.</p>
   <p><a href="https://theobiet.github.io/OpenVI/">Website</a> · <a href="https://github.com/TheoBIET/OpenVI/releases">Releases</a> · <a href="CHANGELOG.md">Changelog</a></p>
 
@@ -21,12 +21,22 @@
 
 ## What it is
 
-OpenVI is a desktop file explorer for a GTA VI install, in the tradition of OpenIV for the earlier games:
+OpenVI is a desktop file explorer for the files of games built on Rockstar's RAGE engine, in the tradition of OpenIV:
 a folder tree on the left, a detailed list grouped by type on the right, and a path bar and filter on top. On top of
 the explorer it builds a searchable index of the archives' contents, so you can find vehicles, weapons, missions and
 assets the game never shows.
 
 It runs on Windows, macOS and Linux.
+
+| Game   | Support                                                |
+| ------ | ------------------------------------------------------ |
+| GTA VI | Archives (RPF9), as far as their data is not encrypted |
+| GTA V  | Not yet                                                |
+| GTA IV | Not yet                                                |
+| RDR 2  | Not yet                                                |
+
+The earlier games encrypt the table of contents of their archives; OpenVI does not decrypt anything, so what it will
+be able to read of them is not established yet.
 
 ## A look inside
 
@@ -85,7 +95,7 @@ documents in a code editor, and glTF, PNG, CSV and JSON exports.
 
 ```mermaid
 flowchart LR
-  install["Your GTA VI install<br/>(folders, RPF9 archives)"] --> backend["Rust backend<br/>(Tauri commands)"]
+  install["Your game install<br/>(folders, archives)"] --> backend["Rust backend<br/>(Tauri commands)"]
   backend --> decoders["sixng-core<br/>(format decoders)"]
   decoders --> index[("Local index<br/>SQLite + full-text search")]
   backend --> ui["React UI<br/>explorer, viewers, search"]
