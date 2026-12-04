@@ -83,7 +83,8 @@ documents in a code editor, and glTF, PNG, CSV and JSON exports.
 | Sections: vehicles, characters, clothes, weapons, animations, cutscenes     | ✅ done  |
 | World in 3D in the spirit of CodeWalker: levels of detail, layers, weathers | ✅ done  |
 | Outfit editor, data mining, hash names                                      | ✅ done  |
-| Missions, whole cutscenes, shadows and water in the world                   | 💭 next  |
+| World: sun shadows, sea, clouds, walking                                    | ✅ done  |
+| Missions, whole cutscenes, grass and rain in the world                      | 💭 next  |
 | Modding (replacing files) through a PC compatibility layer's overlay        | 💭 later |
 
 > [!NOTE]

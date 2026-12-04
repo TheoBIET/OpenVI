@@ -2,7 +2,7 @@
 
 State of the work and the next task, for whoever picks it up. Update it when you stop.
 
-## State (2026-11-29)
+## State (2026-12-04)
 
 - **Done:** Tauri 2 + React explorer over the folder the user opens: folder tree, details list grouped by type,
   path bar, filter, back / forward / up, keyboard (arrows, Enter, Backspace), status bar, last folder reopened on
@@ -84,7 +84,10 @@ State of the work and the next task, for whoever picks it up. Update it when you
   names by hash, exports in batches, map layers, interiors in 3D, mining, search filters, vehicle comparison.
 - **Done (0.29.0):** outfit editor in Characters (`outfits.rs`, `hair.rs` in the adapter; `OutfitEditor.tsx`).
 - **Done (0.30.0):** the world in 3D (tree of stand-ins, prop batches, baked models, batched drawing), weathers, layers.
-  Tags 0.23.0 to 0.30.0 are local until the maintainer agrees to the push.
+  0.23.0 to 0.30.0 are published.
+- **Done (0.31.0):** sun shadows, sea, clouds, walking on the collision, dynamic resolution, a bench
+  (`__world.handle.bench()` in a development build). OpenVI's own engine (`crates/openvi-engine`) reads map files;
+  see [ARCHITECTURE.md](ARCHITECTURE.md#engine) and section 7 of [PLAN.md](PLAN.md) for what is still read by SixNG.
 - **Releasing:** `pnpm bump x.y.z`, CHANGELOG entry, commit, `git tag -a vx.y.z`, push `main`, then push the tag
   alone (`git push origin vx.y.z`) once the maintainer agrees: that builds and publishes the release. Pushing more
   than three tags at once starts no workflow.
@@ -108,7 +111,7 @@ If PowerShell refuses to run `pnpm`: `Set-ExecutionPolicy -Scope CurrentUser Rem
 
 ## Next task: see the rest on real data
 
-0.23.0 to 0.30.0 were built and run on a complete install (1.0.2.1), in development builds. [PLAN.md](PLAN.md) ticks
+0.23.0 to 0.31.0 were built and run on a complete install (1.0.2.1), in development builds. [PLAN.md](PLAN.md) ticks
 what shipped; what it leaves unticked is the list to pick from. Not seen yet:
 
 1. A release build of any of it, and installers on macOS and Linux.

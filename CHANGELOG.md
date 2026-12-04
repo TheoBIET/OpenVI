@@ -11,6 +11,9 @@ Each version is a git tag (`vX.Y.Z`); while OpenVI is 0.x, a feature bumps the m
 - Map files, their batches and the links between levels of detail are read by OpenVI's own engine: the same results as
   before on a real install, and the world is linked in about 25 s instead of about ten minutes.
 - Not yet: shadows farther out, water away from sea level, grass, rain.
+- OpenVI is presented as an explorer for RAGE-engine games: GTA VI is the one it reads today; GTA IV, GTA V and RDR 2
+  are not supported yet.
+- The README and the website show the world and the outfit editor moving.
 
 ## 0.30.0 (2026-11-29)
 
