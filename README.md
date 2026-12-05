@@ -169,4 +169,10 @@ Interactive or the OpenIV team. Grand Theft Auto and related names are trademark
 OpenVI ships no game files and decrypts nothing: it reads the unencrypted data of files you own, for interoperability
 and research.
 
-\[!\[Star History Chart\]([https://api.star-history.com/svg?repos=TheoBIET/OpenVI&type=Date)\](https://star-history.com/#bytebase/star-history&Date)](https://api.star-history.com/svg?repos=TheoBIET/OpenVI&type=Date)](https://star-history.com/#bytebase/star-history&Date))
+## Star History
+
+<div align="center">
+
+[![Star History Chart](https://api.star-history.com/svg?repos=TheoBIET/OpenVI&type=Date)](https://star-history.com/#TheoBIET/OpenVI&Date)
+
+</div>
