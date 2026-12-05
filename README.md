@@ -168,3 +168,5 @@ OpenVI is an unofficial fan project, not affiliated with, endorsed by or sponsor
 Interactive or the OpenIV team. Grand Theft Auto and related names are trademarks of their respective owners.
 OpenVI ships no game files and decrypts nothing: it reads the unencrypted data of files you own, for interoperability
 and research.
+
+\[!\[Star History Chart\]([https://api.star-history.com/svg?repos=TheoBIET/OpenVI&type=Date)\](https://star-history.com/#bytebase/star-history&Date)](https://api.star-history.com/svg?repos=TheoBIET/OpenVI&type=Date)](https://star-history.com/#bytebase/star-history&Date))
